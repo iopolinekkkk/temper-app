@@ -1,8 +1,9 @@
-import { useEffect, useReducer, useState } from 'react'
+import { useEffect, useReducer, useState, type Dispatch } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Bean, ChevronRight, CupSoda, Droplet, Layers, Lightbulb, Milk, UserRound } from 'lucide-react'
-import { ingredients, recipes, recipeLayers, type Ingredient, type Layer, type Recipe } from './recipes'
-import { initialTrainer, trainerReducer } from './trainer'
+import { Bean, ChevronDown, Coffee, Droplet, GlassWater, Layers, Lightbulb, Milk, Snowflake, UserRound } from 'lucide-react'
+import { Bar, Glass } from './Glass'
+import { categories, ingredients, milkOptions, recipes, recipeLayers, vessels, type Recipe } from './recipes'
+import { initialTrainer, shuffleOrders, trainerReducer } from './trainer'
 import './styles.css'
 
 declare global {
@@ -15,121 +16,146 @@ declare global {
 
 function notifyTelegram() {
   const app = window.Telegram?.WebApp
-  if (app && (app.initData || (app.platform && app.platform !== 'unknown'))) {
-    app.ready()
-  }
+  if (app && (app.initData || (app.platform && app.platform !== 'unknown'))) app.ready()
 }
 
 const tabs = [
   { id: 'courses', name: 'Курсы', Icon: Layers },
-  { id: 'trainer', name: 'Тренажер', Icon: CupSoda },
+  { id: 'trainer', name: 'Тренажер', Icon: Coffee },
   { id: 'profile', name: 'Профиль', Icon: UserRound },
 ] as const
 
-const ingredientIcons = { espresso: Bean, milk: Droplet, syrup: Milk, water: Droplet }
-const ingredientOrder = Object.keys(ingredients) as Ingredient[]
+const controls = {
+  espresso: { name: 'Эспрессо', Icon: Bean },
+  milk: { name: 'Молоко', Icon: Milk },
+  syrup: { name: 'Сироп', Icon: Droplet },
+  water: { name: 'Вода', Icon: GlassWater },
+  chocolate: { name: 'Шоколад', Icon: Droplet },
+  ice: { name: 'Лёд', Icon: Snowflake },
+}
+const categoryIds = Object.keys(categories) as (keyof typeof categories)[]
 
-function Glass({ layers, decorative = false }: { layers: Layer[]; decorative?: boolean }) {
-  const description = layers.length
-    ? 'Слои снизу вверх: ' + layers.map(layer => `${ingredients[layer.ingredient].name} ${layer.volume}%`).join(', ')
-    : 'Стакан пуст'
+function RecipeSteps({ recipe, id }: { recipe: Recipe; id: string }) {
   return (
-    <div className="glass" role={decorative ? undefined : 'img'} aria-hidden={decorative || undefined} aria-label={decorative ? undefined : description}>
-      <div className="glass-body">
-        <div className="glass-fill">
-          {layers.map(({ ingredient, volume }, index) => (
-            <div key={index} className="liquid" style={{ height: `${volume}%`, backgroundColor: ingredients[ingredient].color }} />
-          ))}
-        </div>
-      </div>
-      <div className="glass-rim" />
+    <div className="recipe-details" id={id}>
+      <p>{vessels[recipe.vessel].name} · {vessels[recipe.vessel].capacity} мл</p>
+      <ol>
+        {recipe.steps.map(step => (
+          <li key={step.ingredient}>
+            <strong>{ingredients[step.ingredient].name} <span>{step.portions > 1 ? `${step.portions} × ` : ''}{step.volume} мл</span></strong>
+            <span>{step.instruction}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   )
 }
 
-function RecipeCard({ recipe, id }: { recipe: Recipe; id: string }) {
+function Courses({ active }: { active: boolean }) {
+  const [open, setOpen] = useState<string | null>(null)
   return (
-    <section className="recipe-card" id={id} aria-label={recipe.name}>
-      <div className="recipe-cup" aria-hidden="true">
-        <Glass layers={recipeLayers(recipe)} decorative />
-      </div>
-      <div>
-        <h3>{recipe.name}</h3>
-        <ol>
-          {recipe.steps.map(step => <li key={step.ingredient}>{step.instruction}</li>)}
-        </ol>
-      </div>
-    </section>
+    <div className="catalog" hidden={!active}>
+      {categoryIds.map(category => (
+        <section className="category" key={category}>
+          <h2>{categories[category].name}</h2>
+          <div className="recipe-list">
+            {recipes.filter(recipe => recipe.category === category).map(recipe => (
+              <div className="recipe-item" key={recipe.id}>
+                <button className="recipe-button" aria-expanded={open === recipe.id}
+                  aria-controls={open === recipe.id ? `recipe-${recipe.id}` : undefined}
+                  onClick={() => setOpen(open === recipe.id ? null : recipe.id)}>
+                  <span className="drink-thumbnail"><Glass recipe={recipe} layers={recipeLayers(recipe)} miniature /></span>
+                  <span className="recipe-title">
+                    {recipe.name}
+                    {recipe.training && <small>Учебная техкарта</small>}
+                  </span>
+                  <ChevronDown size={17} aria-hidden="true" />
+                </button>
+                {open === recipe.id && <RecipeSteps recipe={recipe} id={`recipe-${recipe.id}`} />}
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
   )
 }
 
-function Courses({ open, onToggle }: { open: number | null; onToggle: (index: number) => void }) {
-  return (
-    <section aria-labelledby="tech-cards">
-      <h2 id="tech-cards">Техкарты</h2>
-      <div className="course-list">
-        {recipes.map((recipe, index) => (
-          <button key={recipe.name} className="course-button" aria-expanded={open === index}
-            aria-controls={open === index ? 'course-recipe' : undefined} onClick={() => onToggle(index)}>
-            {recipe.name}<ChevronRight aria-hidden="true" size={22} />
-          </button>
-        ))}
-      </div>
-      {open !== null && <RecipeCard recipe={recipes[open]} id="course-recipe" />}
-    </section>
-  )
-}
+type TrainerState = ReturnType<typeof initialTrainer>
+type TrainerAction = Parameters<typeof trainerReducer>[1]
 
-function Trainer({ state, dispatch, hint, toggleHint }: {
-  state: Parameters<typeof trainerReducer>[0]
-  dispatch: React.Dispatch<Parameters<typeof trainerReducer>[1]>
-  hint: boolean
-  toggleHint: () => void
-}) {
-  const recipe = recipes[state.order]
+function Trainer({ state, dispatch, active }: { state: TrainerState; dispatch: Dispatch<TrainerAction>; active: boolean }) {
+  const [hint, setHint] = useState(false)
+  const [milkMenu, setMilkMenu] = useState(false)
+  const recipe = state.queue[state.index]
+  const locked = state.result !== null
   return (
-    <section className="trainer" aria-label="Приготовление заказа">
+    <section className="trainer" hidden={!active} aria-label="Приготовление заказа">
       <div className="order">
-        <div>
-          <span>Заказ</span>
-          <h2>{recipe.name}</h2>
-        </div>
+        <div><span>Заказ</span><h2>{recipe.name}</h2></div>
         <button className="hint-button" aria-label="Техкарта заказа" aria-expanded={hint}
-          aria-controls={hint ? 'order-recipe' : undefined} onClick={toggleHint}>
-          <Lightbulb size={22} aria-hidden="true" />
+          aria-controls={hint ? 'order-recipe' : undefined} onClick={() => setHint(!hint)}>
+          <Lightbulb size={20} aria-hidden="true" />
         </button>
       </div>
-      {hint && <RecipeCard recipe={recipe} id="order-recipe" />}
-      <div className="glass-stage">
-        <Glass layers={state.layers} />
-        <div className="drip-tray" aria-hidden="true" />
-      </div>
+      {hint && <div className="hint-panel"><RecipeSteps recipe={recipe} id="order-recipe" /></div>}
+      <Bar recipe={recipe} layers={state.layers} pouring={!locked} />
       <div className="trainer-message" role="status">
         {state.full && 'Стакан полон'}
-        {state.result === 'correct' && <strong className="correct">Верно</strong>}
-        {state.result === 'incorrect' && <strong>Неверно</strong>}
+        {state.result && (
+          <>
+            <strong className={state.result.reason ? 'incorrect' : 'correct'}>{state.result.reason ? 'Неверно' : 'Верно'}</strong>
+            {state.result.reason && <span>{state.result.reason}</span>}
+          </>
+        )}
       </div>
-      <div className="ingredient-grid">
-        {ingredientOrder.map(ingredient => {
-          const Icon = ingredientIcons[ingredient]
-          return (
-            <button key={ingredient} className={ingredient} disabled={state.result !== null}
-              onClick={() => dispatch({ type: 'add', ingredient })}>
-              <Icon size={22} aria-hidden="true" />{ingredients[ingredient].name}
-            </button>
-          )
-        })}
+      <div className="trainer-controls">
+        <div className="ingredient-grid">
+          {categories[recipe.category].controls.map(ingredient => {
+            const { name, Icon } = controls[ingredient]
+            return (
+              <div className="ingredient-control" key={ingredient}>
+                <button className={`ingredient ingredient--${ingredient}`} disabled={locked}
+                  {...(ingredient === 'milk' ? { 'aria-expanded': milkMenu, 'aria-controls': milkMenu ? 'milk-options' : undefined } : {})}
+                  onClick={() => {
+                    if (ingredient === 'milk') {
+                      setMilkMenu(!milkMenu)
+                    } else {
+                      setMilkMenu(false)
+                      dispatch({ type: 'add', ingredient })
+                    }
+                  }}>
+                  <Icon size={18} aria-hidden="true" />{name}
+                </button>
+                {ingredient === 'milk' && milkMenu && (
+                  <div className="milk-options" id="milk-options" aria-label="Варианты молока">
+                    {milkOptions.map(option => (
+                      <button key={option} onClick={() => {
+                        dispatch({ type: 'add', ingredient: option })
+                        setMilkMenu(false)
+                      }}>{ingredients[option].name}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        <button className="clear-button" disabled={!state.layers.length || locked}
+          onClick={() => { setMilkMenu(false); dispatch({ type: 'clear' }) }}>Очистить стакан</button>
+        {locked ? (
+          <button className="primary" onClick={() => {
+            setHint(false)
+            const queue = state.index === state.queue.length - 1 ? shuffleOrders(recipe) : undefined
+            dispatch({ type: 'next', queue })
+          }}>Следующий заказ</button>
+        ) : (
+          <button className="primary" disabled={!state.layers.length} onClick={() => {
+            setMilkMenu(false)
+            dispatch({ type: 'submit' })
+          }}>Отдать</button>
+        )}
       </div>
-      <button className="clear-button" disabled={!state.layers.length || state.result !== null}
-        onClick={() => dispatch({ type: 'clear' })}>Очистить стакан</button>
-      {state.result ? (
-        <button className="primary" onClick={() => {
-          dispatch({ type: 'next' })
-          if (hint) toggleHint()
-        }}>Следующий заказ</button>
-      ) : (
-        <button className="primary" disabled={!state.layers.length} onClick={() => dispatch({ type: 'submit' })}>Отдать</button>
-      )}
     </section>
   )
 }
@@ -137,15 +163,13 @@ function Trainer({ state, dispatch, hint, toggleHint }: {
 function Profile({ correct, attempts }: { correct: number; attempts: number }) {
   return (
     <section className="profile" aria-label="Статистика бариста">
-      <h2 className="wordmark">ТЕМПЕР</h2>
-      <p className="profile-role">Бариста на обучении</p>
+      <div className="profile-mark"><UserRound size={32} strokeWidth={1.4} aria-hidden="true" /></div>
+      <h2>Бариста на обучении</h2>
       <div className="stats">
+        <h3>Точность</h3>
         {attempts ? (
           <>
-            <div className="stats-line">
-              <strong>{Math.round(correct / attempts * 100)}%</strong>
-              <span>Правильно собранных напитков</span>
-            </div>
+            <strong>{Math.round(correct / attempts * 100)}<small>%</small></strong>
             <p>{correct} из {attempts} верно</p>
           </>
         ) : <p>Пока нет попыток</p>}
@@ -156,9 +180,7 @@ function Profile({ correct, attempts }: { correct: number; attempts: number }) {
 
 function App() {
   const [tab, setTab] = useState<(typeof tabs)[number]['id']>('courses')
-  const [openRecipe, setOpenRecipe] = useState<number | null>(null)
-  const [hint, setHint] = useState(false)
-  const [trainer, dispatch] = useReducer(trainerReducer, initialTrainer)
+  const [trainer, dispatch] = useReducer(trainerReducer, undefined, initialTrainer)
 
   useEffect(() => {
     if (window.Telegram?.WebApp) {
@@ -172,20 +194,20 @@ function App() {
   }, [])
 
   return (
-    <div className="app">
+    <div className={`app app--${tab}`}>
       <header className="screen-header">
+        <div className="brand"><Coffee size={17} aria-hidden="true" />ТЕМПЕР</div>
         <h1>{tabs.find(item => item.id === tab)?.name}</h1>
       </header>
       <main>
-        {tab === 'courses' && <Courses open={openRecipe} onToggle={index => setOpenRecipe(openRecipe === index ? null : index)} />}
-        {tab === 'trainer' && <Trainer state={trainer} dispatch={dispatch} hint={hint} toggleHint={() => setHint(value => !value)} />}
+        <Courses active={tab === 'courses'} />
+        <Trainer state={trainer} dispatch={dispatch} active={tab === 'trainer'} />
         {tab === 'profile' && <Profile attempts={trainer.attempts} correct={trainer.correct} />}
       </main>
       <nav className="bottom-nav" aria-label="Разделы приложения">
         {tabs.map(({ id, name, Icon }) => (
           <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
-            <Icon size={23} strokeWidth={1.7} aria-hidden="true" />
-            {name}
+            <Icon size={21} strokeWidth={1.7} aria-hidden="true" />{name}
           </button>
         ))}
       </nav>
