@@ -20,13 +20,11 @@ export const vessels = {
   tall: { name: 'Высокий стакан', capacity: 300 },
 }
 export type Vessel = keyof typeof vessels
-type Control = Exclude<Ingredient, 'microfoam' | 'coldMilk'>
-
 export const categories = {
-  black: { name: 'Чёрный кофе', controls: ['espresso', 'water', 'milk', 'syrup'] },
-  milk: { name: 'Молочные', controls: ['espresso', 'milk', 'syrup', 'water'] },
-  specialty: { name: 'Авторские и холодные', controls: ['espresso', 'milk', 'syrup', 'chocolate', 'ice', 'water'] },
-} satisfies Record<string, { name: string; controls: Control[] }>
+  black: { name: 'Чёрный кофе' },
+  milk: { name: 'Молочные' },
+  specialty: { name: 'Авторские и холодные' },
+}
 
 export type Recipe = {
   id: string

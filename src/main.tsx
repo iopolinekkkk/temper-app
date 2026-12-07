@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState, type Dispatch } from 'react'
+import { useEffect, useReducer, useRef, useState, type Dispatch, type TouchEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Bean, ChevronDown, Coffee, Droplet, GlassWater, Layers, Lightbulb, Milk, Snowflake, UserRound } from 'lucide-react'
 import { Bar, Glass } from './Glass'
@@ -33,6 +33,7 @@ const controls = {
   chocolate: { name: 'Шоколад', Icon: Droplet },
   ice: { name: 'Лёд', Icon: Snowflake },
 }
+const ingredientButtons = Object.entries(controls) as [keyof typeof controls, (typeof controls)[keyof typeof controls]][]
 const categoryIds = Object.keys(categories) as (keyof typeof categories)[]
 
 function RecipeSteps({ recipe, id }: { recipe: Recipe; id: string }) {
@@ -52,32 +53,41 @@ function RecipeSteps({ recipe, id }: { recipe: Recipe; id: string }) {
 }
 
 function Courses({ active }: { active: boolean }) {
+  const [expanded, setExpanded] = useState(true)
   const [open, setOpen] = useState<string | null>(null)
   return (
-    <div className="catalog" hidden={!active}>
-      {categoryIds.map(category => (
-        <section className="category" key={category}>
-          <h2>{categories[category].name}</h2>
-          <div className="recipe-list">
-            {recipes.filter(recipe => recipe.category === category).map(recipe => (
-              <div className="recipe-item" key={recipe.id}>
-                <button className="recipe-button" aria-expanded={open === recipe.id}
-                  aria-controls={open === recipe.id ? `recipe-${recipe.id}` : undefined}
-                  onClick={() => setOpen(open === recipe.id ? null : recipe.id)}>
-                  <span className="drink-thumbnail"><Glass recipe={recipe} layers={recipeLayers(recipe)} miniature /></span>
-                  <span className="recipe-title">
-                    {recipe.name}
-                    {recipe.training && <small>Учебная техкарта</small>}
-                  </span>
-                  <ChevronDown size={17} aria-hidden="true" />
-                </button>
-                {open === recipe.id && <RecipeSteps recipe={recipe} id={`recipe-${recipe.id}`} />}
-              </div>
-            ))}
-          </div>
-        </section>
-      ))}
-    </div>
+    <section hidden={!active}>
+      <button className="catalog-toggle" aria-expanded={expanded} aria-controls="catalog"
+        onClick={() => setExpanded(!expanded)}>
+        <Layers size={19} aria-hidden="true" />
+        <span>Тех карты</span>
+        <ChevronDown size={17} aria-hidden="true" />
+      </button>
+      <div className="catalog" id="catalog" hidden={!expanded}>
+        {categoryIds.map(category => (
+          <section className="category" key={category}>
+            <h2>{categories[category].name}</h2>
+            <div className="recipe-list">
+              {recipes.filter(recipe => recipe.category === category).map(recipe => (
+                <div className="recipe-item" key={recipe.id}>
+                  <button className="recipe-button" aria-expanded={open === recipe.id}
+                    aria-controls={open === recipe.id ? `recipe-${recipe.id}` : undefined}
+                    onClick={() => setOpen(open === recipe.id ? null : recipe.id)}>
+                    <span className="drink-thumbnail"><Glass recipe={recipe} layers={recipeLayers(recipe)} miniature /></span>
+                    <span className="recipe-title">
+                      {recipe.name}
+                      {recipe.training && <small>Учебная техкарта</small>}
+                    </span>
+                    <ChevronDown size={17} aria-hidden="true" />
+                  </button>
+                  {open === recipe.id && <RecipeSteps recipe={recipe} id={`recipe-${recipe.id}`} />}
+                </div>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -94,7 +104,10 @@ function Trainer({ state, dispatch, active }: { state: TrainerState; dispatch: D
       <div className="order">
         <div><span>Заказ</span><h2>{recipe.name}</h2></div>
         <button className="hint-button" aria-label="Техкарта заказа" aria-expanded={hint}
-          aria-controls={hint ? 'order-recipe' : undefined} onClick={() => setHint(!hint)}>
+          aria-controls={hint ? 'order-recipe' : undefined} onClick={() => {
+            if (!hint) dispatch({ type: 'hint' })
+            setHint(!hint)
+          }}>
           <Lightbulb size={20} aria-hidden="true" />
         </button>
       </div>
@@ -108,11 +121,11 @@ function Trainer({ state, dispatch, active }: { state: TrainerState; dispatch: D
             {state.result.reason && <span>{state.result.reason}</span>}
           </>
         )}
+        {state.usedHint && <span className="practice-note">С подсказкой · без зачёта</span>}
       </div>
       <div className="trainer-controls">
         <div className="ingredient-grid">
-          {categories[recipe.category].controls.map(ingredient => {
-            const { name, Icon } = controls[ingredient]
+          {ingredientButtons.map(([ingredient, { name, Icon }]) => {
             return (
               <div className="ingredient-control" key={ingredient}>
                 <button className={`ingredient ingredient--${ingredient}`} disabled={locked}
@@ -181,6 +194,37 @@ function Profile({ correct, attempts }: { correct: number; attempts: number }) {
 function App() {
   const [tab, setTab] = useState<(typeof tabs)[number]['id']>('courses')
   const [trainer, dispatch] = useReducer(trainerReducer, undefined, initialTrainer)
+  const swipe = useRef<{ id: number; x: number; y: number } | null>(null)
+
+  function changeTab(next: typeof tab) {
+    if (next === tab) return
+    setTab(next)
+  }
+
+  function startSwipe(event: TouchEvent) {
+    const touch = event.touches[0]
+    swipe.current = event.touches.length === 1
+      ? { id: touch.identifier, x: touch.clientX, y: touch.clientY }
+      : null
+  }
+
+  function finishSwipe(event: TouchEvent) {
+    const start = swipe.current
+    swipe.current = null
+    if (!start) return
+    const touch = Array.from(event.changedTouches).find(item => item.identifier === start.id)
+    if (!touch) return
+    const dx = touch.clientX - start.x
+    const dy = touch.clientY - start.y
+    if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy) * 1.5) return
+    const index = tabs.findIndex(item => item.id === tab)
+    const next = tabs[index + (dx < 0 ? 1 : -1)]
+    if (next) changeTab(next.id)
+  }
+
+  useEffect(() => {
+    if (window.scrollY > 0) window.scrollTo(0, 0)
+  }, [tab])
 
   useEffect(() => {
     if (window.Telegram?.WebApp) {
@@ -194,7 +238,8 @@ function App() {
   }, [])
 
   return (
-    <div className={`app app--${tab}`}>
+    <div className={`app app--${tab}`} onTouchStart={startSwipe} onTouchEnd={finishSwipe}
+      onTouchCancel={() => { swipe.current = null }}>
       <header className="screen-header">
         <div className="brand"><Coffee size={17} aria-hidden="true" />ТЕМПЕР</div>
         <h1>{tabs.find(item => item.id === tab)?.name}</h1>
@@ -206,7 +251,7 @@ function App() {
       </main>
       <nav className="bottom-nav" aria-label="Разделы приложения">
         {tabs.map(({ id, name, Icon }) => (
-          <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
+          <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => changeTab(id)}>
             <Icon size={21} strokeWidth={1.7} aria-hidden="true" />{name}
           </button>
         ))}

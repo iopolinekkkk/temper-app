@@ -5,6 +5,7 @@ type TrainerState = {
   index: number
   layers: Layer[]
   full: boolean
+  usedHint: boolean
   result: { reason: string | null } | null
   attempts: number
   correct: number
@@ -12,7 +13,7 @@ type TrainerState = {
 
 type Action =
   | { type: 'add'; ingredient: Ingredient }
-  | { type: 'clear' | 'submit' }
+  | { type: 'clear' | 'submit' | 'hint' }
   | { type: 'next'; queue?: Recipe[] }
 
 export function shuffleOrders(previous?: Recipe): Recipe[] {
@@ -26,7 +27,7 @@ export function shuffleOrders(previous?: Recipe): Recipe[] {
 }
 
 export function initialTrainer(): TrainerState {
-  return { queue: shuffleOrders(), index: 0, layers: [], full: false, result: null, attempts: 0, correct: 0 }
+  return { queue: shuffleOrders(), index: 0, layers: [], full: false, usedHint: false, result: null, attempts: 0, correct: 0 }
 }
 
 function mismatch(recipe: Recipe, layers: Layer[]) {
@@ -55,12 +56,14 @@ export function trainerReducer(state: TrainerState, action: Action): TrainerStat
     if (!action.queue && state.index + 1 === state.queue.length) return state
     return {
       ...state, queue: action.queue ?? state.queue, index: action.queue ? 0 : state.index + 1,
-      layers: [], full: false, result: null,
+      layers: [], full: false, usedHint: false, result: null,
     }
   }
 
   const recipe = state.queue[state.index]
   switch (action.type) {
+    case 'hint':
+      return state.usedHint ? state : { ...state, usedHint: true }
     case 'add': {
       const volume = portion(recipe, action.ingredient)
       if (totalVolume(state.layers) + volume > vessels[recipe.vessel].capacity) return { ...state, full: true }
@@ -72,8 +75,8 @@ export function trainerReducer(state: TrainerState, action: Action): TrainerStat
       if (!state.layers.length) return state
       const reason = mismatch(recipe, state.layers)
       return {
-        ...state, full: false, result: { reason }, attempts: state.attempts + 1,
-        correct: state.correct + Number(reason === null),
+        ...state, full: false, result: { reason }, attempts: state.attempts + Number(!state.usedHint),
+        correct: state.correct + Number(!state.usedHint && reason === null),
       }
     }
     case 'next':

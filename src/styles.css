@@ -394,3 +394,23 @@ main { display: grid; flex: 1; padding: 0 20px 14px; }
   *, *::before, *::after { animation: none !important; }
   .pour { display: none; }
 }
+
+.app { touch-action: pan-y pinch-zoom; }
+.catalog-toggle {
+  display: grid;
+  grid-template-columns: 19px 1fr 17px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 47px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: #493126;
+  text-align: left;
+  font-weight: 650;
+}
+.catalog-toggle svg { color: var(--accent); }
+.catalog-toggle[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.practice-note { flex-basis: 100%; color: var(--muted); }

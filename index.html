@@ -10,5 +10,43 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      const refreshParam = '_temper_refresh'
+      const entrySelector = 'script[type="module"][src], link[rel="stylesheet"][href]'
+
+      function entryFiles(page) {
+        return Array.from(page.querySelectorAll(entrySelector), element =>
+          element.getAttribute('src') ?? element.getAttribute('href'),
+        ).join('|')
+      }
+
+      async function checkForUpdate() {
+        if ('%PROD%' !== 'true') return
+
+        const page = new URL(location.href)
+        const refreshedAt = Number(page.searchParams.get(refreshParam))
+        if (refreshedAt && Math.abs(Date.now() - refreshedAt) < 15_000) return
+
+        // Pages controls the response headers. A unique URL also avoids stale CDN entries.
+        page.searchParams.set(refreshParam, String(Date.now()))
+        const controller = new AbortController()
+        const timeout = window.setTimeout(() => controller.abort(), 3500)
+
+        try {
+          const response = await fetch(page, { cache: 'no-store', signal: controller.signal })
+          if (!response.ok) return
+
+          const html = new DOMParser().parseFromString(await response.text(), 'text/html')
+          const latest = entryFiles(html)
+          if (latest && latest !== entryFiles(document)) location.replace(page)
+        } catch {
+          // Keep the loaded version usable when the update request is unavailable.
+        } finally {
+          window.clearTimeout(timeout)
+        }
+      }
+
+      checkForUpdate()
+    </script>
   </body>
 </html>
