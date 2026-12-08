@@ -414,3 +414,18 @@ main { display: grid; flex: 1; padding: 0 20px 14px; }
 .catalog-toggle svg { color: var(--accent); }
 .catalog-toggle[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
 .practice-note { flex-basis: 100%; color: var(--muted); }
+
+.recipe-video {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: #493126;
+  color: #fae9d8;
+  font-weight: 650;
+  text-decoration: none;
+}
+.recipe-video:focus-visible { outline: 2px solid #ffc493; outline-offset: 2px; }
+.recipe-video:active { filter: brightness(1.22); }

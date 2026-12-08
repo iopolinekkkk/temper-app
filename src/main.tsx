@@ -48,6 +48,9 @@ function RecipeSteps({ recipe, id }: { recipe: Recipe; id: string }) {
           </li>
         ))}
       </ol>
+      <a className="recipe-video" href={`./videos/${recipe.id}.mp4`} target="_blank" rel="noopener">
+        Видео
+      </a>
     </div>
   )
 }
