@@ -101,7 +101,7 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
   })
   app.post('/api/name',async req => {
     const user = await current(req)
-    const data = z.object({name,surname:user.role==='mentor' ? name : z.undefined()}).parse(req.body)
+    const data = z.object({name,surname:user.role==='mentor' ? name : z.undefined().optional()}).parse(req.body)
     return (await pool.query(`UPDATE temper.users u SET name=$2,surname=$3 WHERE id=$1 RETURNING ${userFields}`,
       [user.id,data.name,data.surname])).rows[0]
   })

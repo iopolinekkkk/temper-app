@@ -12,7 +12,8 @@
     "db:check": "node --env-file-if-exists=.env --import tsx server/cli.ts check",
     "invite": "node --env-file-if-exists=.env --import tsx server/cli.ts invite",
     "dev:api": "node --env-file-if-exists=.env --import tsx --watch server/start.ts",
-    "start": "npm run db:migrate && node --env-file-if-exists=.env --import tsx server/start.ts"
+    "start": "npm run db:migrate && node --env-file-if-exists=.env --import tsx server/start.ts",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",
