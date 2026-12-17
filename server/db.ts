@@ -1,59 +1,122 @@
 import { Pool, type PoolClient } from 'pg'
 import { readFileSync, readdirSync } from 'node:fs'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, X509Certificate } from 'node:crypto'
+import { diagnostic } from './db-errors'
 
-export function database(uri = process.env.DATABASE_URL) {
-  if (!uri) throw Error('DATABASE_URL')
+type Progress = (stage: string) => void
+function invalid(code: string): never {
+  throw Object.assign(new Error('Invalid database configuration'), { code })
+}
+
+export function database(uri = process.env.DATABASE_URL, progress: Progress = () => {}) {
+  progress('config.uri')
+  if (!uri) invalid('DB_URI_MISSING')
   const url = new URL(uri)
-  // pg merges URI options after config, including sslmode and host overrides.
-  if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.search || !url.hostname) throw Error('URI')
-  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+  if (
+    !['postgres:', 'postgresql:'].includes(url.protocol) ||
+    !url.hostname ||
+    !url.username ||
+    !/^\/[^/]+$/.test(url.pathname) ||
+    /[\s#]/.test(uri) ||
+    url.hostname.includes('%')
+  )
+    invalid('ERR_INVALID_URL')
+  try {
+    decodeURIComponent(url.username)
+    decodeURIComponent(url.password)
+    decodeURIComponent(url.pathname)
+  } catch {
+    invalid('ERR_INVALID_URL')
+  }
+  // pg merges URI options after config. Strip accepted TLS hints so they cannot replace our verified TLS settings.
+  if (
+    url.search &&
+    (url.searchParams.size !== 1 || !['require', 'verify-full'].includes(url.searchParams.get('sslmode') ?? ''))
+  )
+    invalid('DB_URI_OPTIONS')
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) && !url.search
+  url.search = ''
   const file = process.env.DATABASE_CA_FILE
+  let ca: string | undefined
+  if (file && !local) {
+    progress('tls.ca')
+    ca = readFileSync(file, 'utf8')
+    try {
+      new X509Certificate(ca)
+    } catch {
+      invalid('DB_CA_INVALID')
+    }
+  }
+  progress('connect')
   const pool = new Pool({
-    connectionString: uri,
+    connectionString: url.href,
     max: 4,
     connectionTimeoutMillis: 10000,
-    ssl: local
-      ? false
-      : { rejectUnauthorized: true, servername: url.hostname, ca: file ? readFileSync(file, 'utf8') : undefined },
+    ssl: local ? false : { rejectUnauthorized: true, servername: url.hostname, ca },
   })
-  pool.on('error', () => console.error('Соединение с PostgreSQL прервано'))
+  pool.on('error', (error) => console.error(diagnostic('pool.idle', error)))
   return pool
 }
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 
-export async function transaction<T>(pool: Pool, action: (client: PoolClient) => Promise<T>) {
+export async function transaction<T>(
+  pool: Pool,
+  action: (client: PoolClient) => Promise<T>,
+  progress: Progress = () => {},
+) {
+  progress('connect')
   const client = await pool.connect()
+  let discard = false
   try {
+    progress('transaction.begin')
     await client.query('BEGIN')
     const result = await action(client)
+    progress('transaction.commit')
     await client.query('COMMIT')
     return result
   } catch (error) {
-    await client.query('ROLLBACK')
+    try {
+      await client.query('ROLLBACK')
+    } catch {
+      discard = true
+    }
     throw error
   } finally {
-    client.release()
+    client.release(discard)
   }
 }
 
-export async function migrate(pool: Pool) {
+export async function migrate(pool: Pool, progress: Progress = () => {}) {
   const dir = new URL('./migrations/', import.meta.url)
-  await transaction(pool, async (client) => {
-    await client.query('SELECT pg_advisory_xact_lock(72431058)')
-    await client.query('CREATE SCHEMA IF NOT EXISTS temper')
-    await client.query(
-      'CREATE TABLE IF NOT EXISTS temper.migrations (version text PRIMARY KEY, applied_at timestamptz DEFAULT now())',
-    )
-    for (const file of readdirSync(dir)
-      .filter((name) => name.endsWith('.sql'))
-      .sort()) {
-      if ((await client.query('SELECT 1 FROM temper.migrations WHERE version=$1', [file])).rowCount) continue
-      await client.query(readFileSync(new URL(file, dir), 'utf8'))
-      await client.query('INSERT INTO temper.migrations(version) VALUES ($1)', [file])
-    }
-  })
+  await transaction(
+    pool,
+    async (client) => {
+      progress('migration.lock')
+      await client.query('SELECT pg_advisory_xact_lock(72431058)')
+      progress('migration.schema')
+      await client.query('CREATE SCHEMA IF NOT EXISTS temper')
+      progress('migration.history')
+      await client.query(
+        'CREATE TABLE IF NOT EXISTS temper.migrations (version text PRIMARY KEY, applied_at timestamptz DEFAULT now())',
+      )
+      progress('migration.read')
+      for (const file of readdirSync(dir)
+        .filter((name) => name.endsWith('.sql'))
+        .sort()) {
+        const version = /^([0-9]{1,8})[_-]/.exec(file)?.[1] ?? 'unknown'
+        progress('migration.lookup.' + version)
+        if ((await client.query('SELECT 1 FROM temper.migrations WHERE version=$1', [file])).rowCount) continue
+        progress('migration.read')
+        const sql = readFileSync(new URL(file, dir), 'utf8')
+        progress('migration.sql.' + version)
+        await client.query(sql)
+        progress('migration.record.' + version)
+        await client.query('INSERT INTO temper.migrations(version) VALUES ($1)', [file])
+      }
+    },
+    progress,
+  )
 }
 
 export async function check(pool: Pool) {
