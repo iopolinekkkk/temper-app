@@ -1,7 +1,8 @@
 import type { Pool } from 'pg'
 
 export async function statistics(pool: Pool, id: string, group: boolean) {
-  const result = await pool.query(`
+  const result = await pool.query(
+    `
     WITH members AS (
       SELECT id FROM temper.users WHERE role='student' AND ${group ? 'mentor_id' : 'id'}=$1
     ), scored AS (
@@ -16,6 +17,8 @@ export async function statistics(pool: Pool, id: string, group: boolean) {
       count(*)::int total, count(*) FILTER (WHERE correct)::int correct,
       COALESCE((SELECT json_agg(counts) FROM counts),'[]') categories,
       COALESCE((SELECT json_agg(mistakes ORDER BY occurrences DESC,label) FROM mistakes),'[]') errors
-    FROM scored`,[id])
+    FROM scored`,
+    [id],
+  )
   return result.rows[0]
 }
