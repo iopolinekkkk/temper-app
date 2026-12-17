@@ -429,3 +429,62 @@ main { display: grid; flex: 1; padding: 0 20px 14px; }
 }
 .recipe-video:focus-visible { outline: 2px solid #ffc493; outline-offset: 2px; }
 .recipe-video:active { filter: brightness(1.22); }
+
+.account main {
+  align-content: center;
+  padding-bottom: calc(24px + var(--bottom-inset) + var(--tg-content-safe-area-inset-bottom, 0px));
+}
+.account form, .welcome {
+  min-width: 0;
+  padding: 24px 16px 16px;
+  border-radius: 20px;
+  background: var(--surface);
+  text-align: center;
+}
+.account h1 { margin-bottom: 24px; font-size: clamp(24px, 7vw, 30px); }
+.account label { display: block; margin: 14px 0; color: var(--muted); font-size: 13px; text-align: left; }
+.account input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #211612;
+  color: inherit;
+  font: 16px system-ui, sans-serif;
+  scroll-margin: 80px;
+}
+.account input:focus { outline: 2px solid var(--accent); color: #fae9d8; }
+.account .primary { margin-top: 12px; }
+.secondary, .person button { background: #493126; color: #fae9d8; }
+[role="alert"]:not(:empty) { font-size: 14px; color: #ffba90; margin: 10px 0; }
+.students, .profile { min-width: 0; overflow-wrap: anywhere; }
+.profile > p, .empty, .person small { color: var(--muted); font-size: 14px; }
+.profile > p:not(:empty) { margin-top: 5px; }
+.profile .clear-button + .stats { margin-top: 6px; }
+.breakdown { margin-top: 12px; padding: 18px 16px; }
+.breakdown p { display: flex; justify-content: space-between; gap: 12px; text-align: left; }
+.breakdown b, .person b, .person svg { color: var(--accent); }
+.students .recipe-list { margin-top: 14px; }
+.students h2 { font-size: 20px; }
+.add, .person { display: flex; align-items: center; gap: 8px; }
+.add { justify-content: center; }
+.person {
+  padding: 10px 12px;
+  width: 100%;
+  min-height: 60px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  font-weight: 650;
+}
+.person + .person { border-top: 1px solid var(--line); }
+.person span { flex: 1; min-width: 0; }
+.person small { display: block; margin-top: 3px; font-weight: 400; }
+.person button { padding: 0 12px; min-height: 44px; border: 0; border-radius: 10px; font-size: 14px; }
+.empty { padding: 20px; text-align: center; }
+@media (max-width: 350px) {
+  .ingredient { gap: 3px; font-size: 11px; }
+  .account .primary { font-size: 15px; }
+}

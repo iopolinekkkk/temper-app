@@ -1,9 +1,13 @@
 import { useEffect, useReducer, useRef, useState, type Dispatch, type TouchEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Bean, ChevronDown, Coffee, Droplet, GlassWater, Layers, Lightbulb, Milk, Snowflake, UserRound } from 'lucide-react'
+import { Bean, ChevronDown, Coffee, Droplet, GlassWater, Layers, Lightbulb, Milk, Snowflake, Users, UserRound } from 'lucide-react'
 import { Bar, Glass } from './Glass'
 import { categories, ingredients, milkOptions, recipes, recipeLayers, vessels, type Recipe } from './recipes'
 import { initialTrainer, shuffleOrders, trainerReducer } from './trainer'
+import { Account } from './Account'
+import { Profile, Students } from './Profiles'
+import { api, setSession, type User } from './api'
+import { mismatch, type Mistake } from './check'
 import './styles.css'
 
 declare global {
@@ -19,9 +23,10 @@ function notifyTelegram() {
   if (app && (app.initData || (app.platform && app.platform !== 'unknown'))) app.ready()
 }
 
-const tabs = [
+const allTabs = [
   { id: 'courses', name: 'Курсы', Icon: Layers },
-  { id: 'trainer', name: 'Тренажер', Icon: Coffee },
+  { id: 'trainer', name: 'Тренажёр', Icon: Coffee },
+  { id: 'students', name: 'Ученики', Icon: Users },
   { id: 'profile', name: 'Профиль', Icon: UserRound },
 ] as const
 
@@ -97,16 +102,39 @@ function Courses({ active }: { active: boolean }) {
 type TrainerState = ReturnType<typeof initialTrainer>
 type TrainerAction = Parameters<typeof trainerReducer>[1]
 
-function Trainer({ state, dispatch, active }: { state: TrainerState; dispatch: Dispatch<TrainerAction>; active: boolean }) {
+function Trainer({ state, dispatch, active, saved }: { saved:()=>void; state: TrainerState; dispatch: Dispatch<TrainerAction>; active: boolean }) {
   const [hint, setHint] = useState(false)
   const [milkMenu, setMilkMenu] = useState(false)
   const recipe = state.queue[state.index]
-  const locked = state.result !== null
+  const pending = useRef<string | null>(null)
+  const [sending,setSending] = useState(false)
+  const [error,setError] = useState('')
+  const locked = state.result !== null || sending || !!error
+  async function submit() {
+    if (sending || state.result) return
+    setMilkMenu(false)
+    setSending(true)
+    setError('')
+    pending.current ??= crypto.randomUUID()
+    const items = state.layers.map(layer=>layer.ingredient)
+    try {
+      const result = await api<{errors:Mistake[]}>('attempts',{
+        id:pending.current,recipe:recipe.id,ingredients:items,usedHint:state.usedHint,
+      })
+      const reason = result.errors.map(e=>e.label+(e.expected ? ' ('+e.actual+' из '+e.expected+')':'')).join('. ')
+      dispatch({type:'submit',reason:reason || null})
+      pending.current = null
+      saved()
+    } catch(e) {
+      const local = mismatch(recipe,items)
+      setError((local.map(e=>e.label).join('. ') || 'Верно')+'. '+(e as Error).message)
+    } finally {setSending(false)}
+  }
   return (
     <section className="trainer" hidden={!active} aria-label="Приготовление заказа">
       <div className="order">
         <div><span>Заказ</span><h2>{recipe.name}</h2></div>
-        <button className="hint-button" aria-label="Техкарта заказа" aria-expanded={hint}
+        <button className="hint-button" disabled={sending || !!error} aria-label="Техкарта заказа" aria-expanded={hint}
           aria-controls={hint ? 'order-recipe' : undefined} onClick={() => {
             if (!hint) dispatch({ type: 'hint' })
             setHint(!hint)
@@ -117,7 +145,8 @@ function Trainer({ state, dispatch, active }: { state: TrainerState; dispatch: D
       {hint && <div className="hint-panel"><RecipeSteps recipe={recipe} id="order-recipe" /></div>}
       <Bar recipe={recipe} layers={state.layers} pouring={!locked} />
       <div className="trainer-message" role="status">
-        {state.full && 'Стакан полон'}
+        {sending && 'Сохраняем…'}{error}
+        {state.full && !sending && !error && 'Стакан полон'}
         {state.result && (
           <>
             <strong className={state.result.reason ? 'incorrect' : 'correct'}>{state.result.reason ? 'Неверно' : 'Верно'}</strong>
@@ -159,42 +188,55 @@ function Trainer({ state, dispatch, active }: { state: TrainerState; dispatch: D
         </div>
         <button className="clear-button" disabled={!state.layers.length || locked}
           onClick={() => { setMilkMenu(false); dispatch({ type: 'clear' }) }}>Очистить стакан</button>
-        {locked ? (
+        {state.result ? (
           <button className="primary" onClick={() => {
             setHint(false)
             const queue = state.index === state.queue.length - 1 ? shuffleOrders(recipe) : undefined
             dispatch({ type: 'next', queue })
           }}>Следующий заказ</button>
         ) : (
-          <button className="primary" disabled={!state.layers.length} onClick={() => {
-            setMilkMenu(false)
-            dispatch({ type: 'submit' })
-          }}>Отдать</button>
+          <button className="primary" disabled={!state.layers.length || sending} onClick={submit}>
+            {error?'Повторить отправку':'Отдать'}
+          </button>
         )}
       </div>
     </section>
   )
 }
 
-function Profile({ correct, attempts }: { correct: number; attempts: number }) {
-  return (
-    <section className="profile" aria-label="Статистика бариста">
-      <div className="profile-mark"><UserRound size={32} strokeWidth={1.4} aria-hidden="true" /></div>
-      <h2>Бариста на обучении</h2>
-      <div className="stats">
-        <h3>Точность</h3>
-        {attempts ? (
-          <>
-            <strong>{Math.round(correct / attempts * 100)}<small>%</small></strong>
-            <p>{correct} из {attempts} верно</p>
-          </>
-        ) : <p>Пока нет попыток</p>}
-      </div>
-    </section>
-  )
+function App() {
+  const [user,setUser] = useState<User|null>(null)
+  const [notice,setNotice] = useState('')
+  function logout(message='') {
+    setSession('')
+    setUser(null)
+    setNotice(message)
+    window.scrollTo(0,0)
+  }
+  useEffect(()=>{
+    const expired = ()=>logout('Сессия истекла. Войдите снова.')
+    window.addEventListener('session-ended',expired)
+    return ()=>window.removeEventListener('session-ended',expired)
+  },[])
+  useEffect(() => {
+    if (window.Telegram?.WebApp) {
+      notifyTelegram()
+      return
+    }
+
+    const sdk = document.getElementById('telegram-sdk')
+    sdk?.addEventListener('load', notifyTelegram, { once: true })
+    return () => sdk?.removeEventListener('load', notifyTelegram)
+  }, [])
+
+  return user?.name ? <Workspace user={user} update={setUser} logout={()=>logout()}/>
+    : <Account key={user?.id} notice={notice} user={user} update={setUser}/>
 }
 
-function App() {
+function Workspace({user,update,logout}:{user:User;update:(user:User)=>void;logout:()=>void}) {
+  const tabs = allTabs.filter(t=>user.role==='mentor'||t.id!=='students')
+  const [editing,setEditing] = useState(false)
+  const [revision,setRevision] = useState(0)
   const [tab, setTab] = useState<(typeof tabs)[number]['id']>('courses')
   const [trainer, dispatch] = useReducer(trainerReducer, undefined, initialTrainer)
   const swipe = useRef<{ id: number; x: number; y: number } | null>(null)
@@ -229,19 +271,10 @@ function App() {
     if (window.scrollY > 0) window.scrollTo(0, 0)
   }, [tab])
 
-  useEffect(() => {
-    if (window.Telegram?.WebApp) {
-      notifyTelegram()
-      return
-    }
-
-    const sdk = document.getElementById('telegram-sdk')
-    sdk?.addEventListener('load', notifyTelegram, { once: true })
-    return () => sdk?.removeEventListener('load', notifyTelegram)
-  }, [])
+  const editor = editing && <Account notice="" user={user} back={()=>setEditing(false)} update={value=>{update(value);setEditing(false)}}/>
 
   return (
-    <div className={`app app--${tab}`} onTouchStart={startSwipe} onTouchEnd={finishSwipe}
+    <>{editor}<div hidden={editing} className={`app app--${tab}`} onTouchStart={startSwipe} onTouchEnd={finishSwipe}
       onTouchCancel={() => { swipe.current = null }}>
       <header className="screen-header">
         <div className="brand"><Coffee size={17} aria-hidden="true" />ТЕМПЕР</div>
@@ -249,17 +282,18 @@ function App() {
       </header>
       <main>
         <Courses active={tab === 'courses'} />
-        <Trainer state={trainer} dispatch={dispatch} active={tab === 'trainer'} />
-        {tab === 'profile' && <Profile attempts={trainer.attempts} correct={trainer.correct} />}
+        <Trainer saved={()=>setRevision(v=>v+1)} state={trainer} dispatch={dispatch} active={tab === 'trainer'} />
+        {tab === 'students' && <Students/>}
+        {tab === 'profile' && <Profile revision={revision} user={user} edit={()=>setEditing(true)} logout={logout}/>}
       </main>
-      <nav className="bottom-nav" aria-label="Разделы приложения">
+      <nav style={{gridTemplateColumns:`repeat(${tabs.length}, minmax(0,1fr))`}} className="bottom-nav" aria-label="Разделы приложения">
         {tabs.map(({ id, name, Icon }) => (
           <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => changeTab(id)}>
             <Icon size={21} strokeWidth={1.7} aria-hidden="true" />{name}
           </button>
         ))}
       </nav>
-    </div>
+    </div></>
   )
 }
 

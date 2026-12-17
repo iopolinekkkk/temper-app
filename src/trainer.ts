@@ -1,4 +1,4 @@
-import { ingredients, portion, recipes, recipeLayers, totalVolume, vessels, type Ingredient, type Layer, type Recipe } from './recipes'
+import { portion, recipes, totalVolume, vessels, type Ingredient, type Layer, type Recipe } from './recipes'
 
 type TrainerState = {
   queue: Recipe[]
@@ -7,13 +7,12 @@ type TrainerState = {
   full: boolean
   usedHint: boolean
   result: { reason: string | null } | null
-  attempts: number
-  correct: number
 }
 
 type Action =
   | { type: 'add'; ingredient: Ingredient }
-  | { type: 'clear' | 'submit' | 'hint' }
+  | { type: 'clear' | 'hint' }
+  | { type: 'submit'; reason: string | null }
   | { type: 'next'; queue?: Recipe[] }
 
 export function shuffleOrders(previous?: Recipe): Recipe[] {
@@ -27,27 +26,7 @@ export function shuffleOrders(previous?: Recipe): Recipe[] {
 }
 
 export function initialTrainer(): TrainerState {
-  return { queue: shuffleOrders(), index: 0, layers: [], full: false, usedHint: false, result: null, attempts: 0, correct: 0 }
-}
-
-function mismatch(recipe: Recipe, layers: Layer[]) {
-  for (const step of recipe.steps) {
-    const actual = layers.filter(layer => layer.ingredient === step.ingredient).length
-    if (actual !== step.portions) {
-      return `${ingredients[step.ingredient].name}: ${actual} из ${step.portions} ${step.ingredient === 'syrup' ? 'нажатий' : 'порций'}.`
-    }
-  }
-
-  const extra = layers.find(layer => !recipe.steps.some(step => step.ingredient === layer.ingredient))
-  if (extra) return `Лишний ингредиент — ${ingredients[extra.ingredient].name.toLowerCase()}.`
-
-  const expected = recipeLayers(recipe)
-  const index = expected.findIndex((layer, position) => layer.ingredient !== layers[position].ingredient)
-  if (index >= 0) {
-    const name = ingredients[expected[index].ingredient].name.toLowerCase()
-    return index === 0 ? `Первый ингредиент — ${name}.` : `На шаге ${index + 1} нужен ингредиент «${name}».`
-  }
-  return null
+  return { queue: shuffleOrders(), index: 0, layers: [], full: false, usedHint: false, result: null }
 }
 
 export function trainerReducer(state: TrainerState, action: Action): TrainerState {
@@ -73,11 +52,7 @@ export function trainerReducer(state: TrainerState, action: Action): TrainerStat
       return { ...state, layers: [], full: false }
     case 'submit': {
       if (!state.layers.length) return state
-      const reason = mismatch(recipe, state.layers)
-      return {
-        ...state, full: false, result: { reason }, attempts: state.attempts + Number(!state.usedHint),
-        correct: state.correct + Number(!state.usedHint && reason === null),
-      }
+      return { ...state, full: false, result: { reason: action.reason } }
     }
     case 'next':
       return state
