@@ -120,7 +120,7 @@ export async function migrate(pool: Pool, progress: Progress = () => {}) {
 }
 
 export async function check(pool: Pool) {
-  const tables = ['users', 'sessions', 'attempts', 'attempt_errors', 'invites', 'migrations']
+  const tables = ['users', 'sessions', 'attempts', 'attempt_errors', 'invites', 'migrations', 'cafes']
   for (const table of tables) await pool.query('SELECT 1 FROM temper.' + table + ' LIMIT 0')
   return (
     await pool.query(

@@ -1,3 +1,4 @@
+import { cafeRoutes, changed, lockAssignments } from './cafes'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { Pool, PoolClient } from 'pg'
 import { hash, verify } from 'argon2'
@@ -10,7 +11,12 @@ const role = z.enum(['student', 'mentor'])
 const mentorId = z.uuid().nullable()
 const personal = z.strictObject({ name, surname: name, login: credentials.shape.login })
 const password = credentials.shape.password
-const create = personal.extend({ password, role, mentorId: mentorId.optional() })
+const create = personal.extend({
+  password,
+  role,
+  mentorId: mentorId.optional(),
+  cafeId: z.uuid().nullable().optional(),
+})
 const change = z.discriminatedUnion('action', [
   personal.extend({ action: z.literal('edit') }),
   z.strictObject({ action: z.literal('assign'), mentorId }),
@@ -19,14 +25,17 @@ const change = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('delete'), role }),
 ])
 const params = z.object({ id: z.uuid() })
-const fields = 'id,login,name,surname,role'
+const fields = 'id,login,name,surname,role,cafe_id,xmin::text version'
 const notFound = () => new Failure(404, 'Сотрудник не найден')
 const stale = () => new Failure(409, 'Роль изменилась. Откройте карточку заново.')
 const duplicate = () => new Failure(409, 'Логин уже занят')
 
-async function validateMentor(db: PoolClient, id?: string | null) {
+async function validateMentor(db: PoolClient, id?: string | null, cafeId?: string | null) {
   if (!id) return
-  const result = await db.query("SELECT id FROM temper.users WHERE id=$1 AND role='mentor' FOR KEY SHARE", [id])
+  const result = await db.query(
+    "SELECT id FROM temper.users WHERE id=$1 AND role='mentor' AND cafe_id IS NOT DISTINCT FROM $2::uuid FOR SHARE",
+    [id, cafeId],
+  )
   if (!result.rowCount) throw new Failure(409, 'Наставник недоступен. Выберите другого.')
 }
 
@@ -42,10 +51,10 @@ async function employees(pool: Pool, mentor?: string) {
     ), totals AS (
       SELECT unnest(ARRAY[id,mentor_id]) employee,total,correct FROM scores
     )
-    SELECT u.id,u.name,u.surname,u.login,u.role,coalesce(sum(t.total),0)::int total,coalesce(sum(t.correct),0)::int correct
+    SELECT u.id,u.name,u.surname,u.login,u.role,u.cafe_id,u.mentor_id,u.xmin::text version,coalesce(sum(t.total),0)::int total,coalesce(sum(t.correct),0)::int correct
     FROM temper.users u LEFT JOIN totals t ON t.employee=u.id
     WHERE u.role IN ('student','mentor') AND ($1::uuid IS NULL OR u.mentor_id=$1)
-    GROUP BY u.id ORDER BY u.name,u.surname,u.login`,
+    GROUP BY u.id,u.xmin ORDER BY u.name,u.surname,u.login`,
       [mentor],
     )
   ).rows
@@ -66,11 +75,12 @@ export function adminRoutes(
     if (!permissions[permission].has(user.role)) throw new Failure(403, 'Нет доступа')
     return user
   }
+  cafeRoutes(app, pool, requireAccess)
   app.get('/api/admin/overview', async (req) => {
     await requireAccess(req, 'analytics')
     const counts = (
       await pool.query(`
-      SELECT count(*) FILTER (WHERE role='mentor')::int mentors,
+      SELECT (SELECT count(*)::int FROM temper.cafes) cafes,count(*) FILTER (WHERE role='mentor')::int mentors,
         count(*) FILTER (WHERE role='student')::int students,
         count(*) FILTER (WHERE role='student' AND id IN (
           SELECT user_id FROM temper.attempts WHERE created_at BETWEEN now()-interval '168 hours' AND now()
@@ -116,11 +126,20 @@ export function adminRoutes(
     const data = create.parse(req.body)
     if (data.mentorId && data.role !== 'student') throw new Failure(400, 'Наставника можно назначить только стажёру')
     return transaction(pool, async (db) => {
-      await validateMentor(db, data.mentorId)
+      await lockAssignments(db)
+      await validateMentor(db, data.mentorId, data.cafeId)
       const created = await db.query(
-        `INSERT INTO temper.users (name,surname,login,password_hash,role,mentor_id)
-        VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
-        [data.name, data.surname, data.login, await hash(data.password, hashOptions), data.role, data.mentorId],
+        `INSERT INTO temper.users (name,surname,login,password_hash,role,mentor_id,cafe_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id`,
+        [
+          data.name,
+          data.surname,
+          data.login,
+          await hash(data.password, hashOptions),
+          data.role,
+          data.mentorId,
+          data.cafeId,
+        ],
       )
       if (!created.rowCount) throw duplicate()
       return created.rows[0]
@@ -130,13 +149,18 @@ export function adminRoutes(
     const actor = await requireAccess(req, 'manage')
     const { id } = params.parse(req.params)
     if (id === actor.id) throw notFound()
-    const data = change.parse(req.body)
+    const { version, ...payload } = z.looseObject({ version: z.string().optional() }).parse(req.body)
+    const data = change.parse(payload)
     return transaction(pool, async (db) => {
-      if (data.action === 'assign') await validateMentor(db, data.mentorId)
+      await lockAssignments(db)
       const target = (
-        await db.query("SELECT role FROM temper.users WHERE id=$1 AND role IN ('student','mentor') FOR UPDATE", [id])
+        await db.query(
+          "SELECT role,cafe_id,xmin::text version FROM temper.users WHERE id=$1 AND role IN ('student','mentor') FOR UPDATE",
+          [id],
+        )
       ).rows[0]
       if (!target) throw notFound()
+      if (version && version !== target.version) throw changed()
       switch (data.action) {
         case 'edit':
           try {
@@ -153,6 +177,7 @@ export function adminRoutes(
           break
         case 'assign':
           if (target.role !== 'student') throw stale()
+          await validateMentor(db, data.mentorId, target.cafe_id)
           await db.query('UPDATE temper.users SET mentor_id=$2 WHERE id=$1', [id, data.mentorId])
           break
         case 'password':

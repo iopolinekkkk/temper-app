@@ -85,6 +85,10 @@ test('isolated PostgreSQL, sessions, concurrent assignment and scoring', async (
     users.push(u)
   }
   const [a, b, x, y, z, w, v] = users
+  // Self-service assignment now requires a shared cafe.
+  await pool.query(
+    "WITH c AS (INSERT INTO temper.cafes(name,address) VALUES ('Тест','Адрес') RETURNING id) UPDATE temper.users SET cafe_id=c.id FROM c",
+  )
   await register(' u2 ', '111', 409)
   await call('login', undefined, { login: 'U2', password: 'no' }, 401)
   await call('free', x, undefined, 403)

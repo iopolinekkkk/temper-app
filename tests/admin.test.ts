@@ -25,7 +25,7 @@ test('upgrade v2 and manage employees through authenticated endpoints', async (t
     "CREATE SCHEMA temper; CREATE TABLE temper.migrations(version text PRIMARY KEY); INSERT INTO temper.migrations VALUES ('001_initial.sql')",
   )
   await pool.query(sql('migrations/001_initial.sql'))
-  assert.deepEqual(await check(pool), { users: 0, attempts: 0 })
+  assert.equal((await pool.query('SELECT 1 FROM temper.users')).rowCount, 0)
   const origin = 'https://test.invalid'
   let app = await buildApp(pool, origin, true)
   t.after(() => app.close())
@@ -56,7 +56,7 @@ test('upgrade v2 and manage employees through authenticated endpoints', async (t
   const mentor = await register('mentor', '000')
   for (const u of [original, mentor, pupil])
     await call('name', u, { name: 'Иван', ...(u === pupil ? {} : { surname: 'Петров' }) })
-  await call('students/' + pupil.id, original, {})
+  await pool.query('UPDATE temper.users SET mentor_id=$1 WHERE id=$2', [original.id, pupil.id])
   const send = (s: Session, correct: boolean, usedHint = false) =>
     call('attempts', s, {
       id: randomUUID(),
@@ -77,7 +77,7 @@ test('upgrade v2 and manage employees through authenticated endpoints', async (t
   const login = (user: string, password = 'test-password', status = 200) =>
     call('login', undefined, { login: user, password }, status)
   let root = await login('chief')
-  assert.equal((await call('free', mentor)).length, 1)
+  assert.equal((await call('free', mentor)).length, 0)
   await call('register', undefined, { ...credentials('foo'), role: 'admin' }, 400)
   await assert.rejects(invite(pool, 'admin', 24))
   const users = 'admin/users'
@@ -115,13 +115,15 @@ test('upgrade v2 and manage employees through authenticated endpoints', async (t
   assert.equal((await profile(mentor.id)).students.length, 1)
   await call(detach, mentor, {})
   assert.equal((await profile(student.id)).mentor_id, null)
-  await call('students/' + student.id, mentor, {})
+  await call('students/' + student.id, mentor, {}, 409)
+  await change(student.id, { action: 'assign', mentorId: mentor.id })
   await change(student.id, { action: 'role', role: 'mentor' })
   await call('stats', student, undefined, 401)
   assert.equal((await profile(student.id)).mentor_id, null)
   await change(student.id, { action: 'role', role: 'student' })
   assert.equal((await profile(student.id)).correct, 2)
-  await call('students/' + student.id, mentor, {})
+  await call('students/' + student.id, mentor, {}, 409)
+  await change(student.id, { action: 'assign', mentorId: mentor.id })
   await change(mentor.id, { action: 'role', role: 'student' })
   await call('stats', mentor, undefined, 401)
   assert.equal((await profile(student.id)).mentor_id, null)

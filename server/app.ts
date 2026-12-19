@@ -1,3 +1,4 @@
+import { lockAssignments } from './cafes'
 import Fastify, { type FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie'
 import rateLimit from '@fastify/rate-limit'
@@ -163,13 +164,19 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
   })
   app.get('/api/stats', async (req) => {
     const user = await current(req)
-    return statistics(pool, user.id, user.role === 'mentor')
+    const cafe = (
+      await pool.query('SELECT c.name FROM temper.users u JOIN temper.cafes c ON c.id=u.cafe_id WHERE u.id=$1', [
+        user.id,
+      ])
+    ).rows[0]?.name
+    return { ...(await statistics(pool, user.id, user.role === 'mentor')), cafe }
   })
   app.get('/api/free', async (req) => {
-    await current(req, true)
+    const mentor = await current(req, true)
     return (
       await pool.query(
-        "SELECT id,name,login FROM temper.users WHERE role='student' AND mentor_id IS NULL ORDER BY name,login",
+        "SELECT id,name,login FROM temper.users WHERE role='student' AND mentor_id IS NULL AND cafe_id=(SELECT cafe_id FROM temper.users WHERE id=$1 AND role='mentor') ORDER BY name,login",
+        [mentor.id],
       )
     ).rows
   })
@@ -187,20 +194,26 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
   app.post('/api/students/:id/detach', async (req) => {
     const mentor = await current(req, true)
     const { id } = z.object({ id: z.uuid() }).parse(req.params)
-    const result = await pool.query(
-      "UPDATE temper.users SET mentor_id=NULL WHERE id=$1 AND role='student' AND mentor_id=$2",
-      [id, mentor.id],
-    )
+    const result = await transaction(pool, async (db) => {
+      await lockAssignments(db)
+      return db.query("UPDATE temper.users SET mentor_id=NULL WHERE id=$1 AND role='student' AND mentor_id=$2", [
+        id,
+        mentor.id,
+      ])
+    })
     if (!result.rowCount) throw new Failure(403, denied)
     return { ok: true }
   })
   app.post('/api/students/:id', async (req) => {
     const mentor = await current(req, true)
     const { id } = z.object({ id: z.uuid() }).parse(req.params)
-    const result = await pool.query(
-      "UPDATE temper.users SET mentor_id=$1 WHERE id=$2 AND role='student' AND mentor_id IS NULL RETURNING id",
-      [mentor.id, id],
-    )
+    const result = await transaction(pool, async (db) => {
+      await lockAssignments(db)
+      return db.query(
+        "UPDATE temper.users SET mentor_id=$1 WHERE id=$2 AND role='student' AND mentor_id IS NULL AND cafe_id=(SELECT cafe_id FROM temper.users WHERE id=$1 AND role='mentor') RETURNING id",
+        [mentor.id, id],
+      )
+    })
     if (!result.rowCount) throw new Failure(409, conflict)
     return { ok: true }
   })
