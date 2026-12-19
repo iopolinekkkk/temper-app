@@ -4,7 +4,7 @@ import rateLimit from '@fastify/rate-limit'
 import serve from '@fastify/static'
 import { resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { hash, verify, argon2id } from 'argon2'
+import { hash, verify } from 'argon2'
 import { z } from 'zod'
 import type { Pool } from 'pg'
 import { ingredients, recipes } from '../src/recipes'
@@ -12,35 +12,10 @@ import { mismatch } from '../src/check'
 import { digest, transaction } from './db'
 import { statistics } from './stats'
 
-class Failure extends Error {
-  constructor(
-    public statusCode: number,
-    message: string,
-  ) {
-    super(message)
-  }
-}
+import { Failure, credentials, name, hashOptions } from './auth'
+import { adminRoutes } from './admin'
 const conflict = 'Ученик уже занят или недоступен'
 const denied = 'Нет доступа'
-const credentials = z.object({
-  login: z
-    .string()
-    .trim()
-    .min(1)
-    .max(64)
-    .regex(/^[^\s\p{C}]+$/u),
-  password: z
-    .string()
-    .min(1)
-    .max(256)
-    .refine((s) => !s.includes('\0')),
-})
-const name = z
-  .string()
-  .trim()
-  .min(1)
-  .max(64)
-  .regex(/^[^\p{C}]+$/u)
 const attempt = z.strictObject({
   id: z.uuid(),
   recipe: z.string(),
@@ -52,7 +27,6 @@ const attempt = z.strictObject({
 })
 const userFields = 'u.id,u.role,u.name,u.surname,u.login'
 const lifetime = 8 * 3600
-const hashOptions = { type: argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 } as const
 
 export async function buildApp(pool: Pool, origin: string, closed = false, production = false) {
   const secure = origin.startsWith('https://')
@@ -70,6 +44,8 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
     sameSite: secure ? ('none' as const) : ('strict' as const),
   }
   app.setErrorHandler((err: Error & { statusCode?: number }, _, reply) => {
+    if ('code' in err && ['23503', '40P01', '40001'].includes(String(err.code)))
+      return reply.code(409).send({ message: 'Данные изменились. Обновите список и повторите.' })
     if (err instanceof Failure) return reply.code(err.statusCode).send({ message: err.message })
     if (err.statusCode === 429)
       return reply.code(429).send({ message: 'Слишком много попыток. Попробуйте через минуту.' })
@@ -104,6 +80,7 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
     return user
   }
 
+  adminRoutes(app, pool, current)
   app.get('/api/health', async () => {
     await pool.query('SELECT 1')
     return { ok: true }
@@ -118,7 +95,10 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
         const user = await transaction(pool, async (db) => {
           let account
           if (register) {
-            const { code } = z.object({ code: z.string().max(128) }).parse(req.body)
+            const { code } = credentials
+              .extend({ code: z.string().max(128) })
+              .strict()
+              .parse(req.body)
             let role = closed && code === '111' ? 'student' : closed && code === '000' ? 'mentor' : null
             if (!role)
               role = (
@@ -128,7 +108,8 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
                   [digest(code)],
                 )
               ).rows[0]?.role
-            if (!role) throw new Failure(400, 'Неверный код или срок приглашения истёк')
+            if (role !== 'student' && role !== 'mentor')
+              throw new Failure(400, 'Неверный код или срок приглашения истёк')
             account = (
               await db.query(
                 `INSERT INTO temper.users AS u(login,password_hash,role)
@@ -140,7 +121,7 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
           } else {
             const row = (
               await db.query(
-                `SELECT ${userFields},password_hash FROM temper.users u WHERE lower(btrim(login))=lower($1)`,
+                `SELECT ${userFields},password_hash FROM temper.users u WHERE lower(btrim(login))=lower($1) FOR SHARE`,
                 [login],
               )
             ).rows[0]
@@ -172,13 +153,12 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
   })
   app.post('/api/name', async (req) => {
     const user = await current(req)
-    const data = z.object({ name, surname: user.role === 'mentor' ? name : z.undefined().optional() }).parse(req.body)
+    const data = z.object({ name, surname: user.role === 'student' ? z.undefined().optional() : name }).parse(req.body)
     return (
-      await pool.query(`UPDATE temper.users u SET name=$2,surname=$3 WHERE id=$1 RETURNING ${userFields}`, [
-        user.id,
-        data.name,
-        data.surname,
-      ])
+      await pool.query(
+        `UPDATE temper.users u SET name=$2,surname=COALESCE($3,surname) WHERE id=$1 AND role=$4 RETURNING ${userFields}`,
+        [user.id, data.name, data.surname, user.role],
+      )
     ).rows[0]
   })
   app.get('/api/stats', async (req) => {
@@ -204,6 +184,16 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
       )
     ).rows
   })
+  app.post('/api/students/:id/detach', async (req) => {
+    const mentor = await current(req, true)
+    const { id } = z.object({ id: z.uuid() }).parse(req.params)
+    const result = await pool.query(
+      "UPDATE temper.users SET mentor_id=NULL WHERE id=$1 AND role='student' AND mentor_id=$2",
+      [id, mentor.id],
+    )
+    if (!result.rowCount) throw new Failure(403, denied)
+    return { ok: true }
+  })
   app.post('/api/students/:id', async (req) => {
     const mentor = await current(req, true)
     const { id } = z.object({ id: z.uuid() }).parse(req.params)
@@ -224,7 +214,9 @@ export async function buildApp(pool: Pool, origin: string, closed = false, produ
       ])
     ).rows[0]
     if (!user) throw new Failure(403, denied)
-    return { ...user, ...(await statistics(pool, id, false)) }
+    const stats = await statistics(pool, id, false, mentor.id)
+    if (!stats.members) throw new Failure(403, denied)
+    return { ...user, ...stats }
   })
   app.post('/api/attempts', async (req) => {
     const { id: author } = await current(req)
