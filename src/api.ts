@@ -24,7 +24,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     })
     const data = await response.json()
     if (response.status === 401 && session && session === csrf) window.dispatchEvent(new Event('session-ended'))
-    if (!response.ok) throw new Error(data.message)
+    if (!response.ok) throw Object.assign(new Error(data.message), { status: response.status })
     return data
   } catch (error) {
     if (error instanceof Error && error.constructor === Error) throw error

@@ -119,3 +119,41 @@ body:has(.admin dialog[open]) { overflow: hidden; }
 }
 .sheet .menu-item svg { color: var(--accent); }
 .sheet .delete, .sheet [role="alert"] { color: #ffa982; }
+
+.metrics .activity {
+  grid-column: 1 / -1;
+  grid-template: auto auto / 1fr auto;
+  text-align: left;
+  padding: 14px 18px;
+  margin-top: 0;
+}
+.activity strong { grid-column: 2; grid-row: 1 / span 2; }
+.metrics .activity strong { margin: 0; font-size: 32px; }
+.activity p { padding-top: 4px; }
+.admin .cafe-row { padding-block: 14px; }
+.cafe-row b { font-size: 20px; letter-spacing: -.04em; }
+.cafe-row small:last-child { color: var(--accent); font-size: 12px; }
+.admin .staff-add { margin: 12px 0; }
+.admin .pick {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 52px;
+  margin: 0;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+.admin .pick input { width: 21px; min-height: 21px; margin: 0; flex-shrink: 0; accent-color: var(--accent); }
+.pick span, .review b { min-width: 0; font-weight: 650; color: #fae9d8; }
+.pick small { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; font-weight: 400; }
+.admin .batch-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  padding: 6px 0 calc(10px + var(--bottom-inset) + var(--tg-content-safe-area-inset-bottom,0px));
+}
+.admin .sheet:has(.batch-footer) { padding-bottom: 0; }
+.admin .batch-footer p:empty { display: none; }
+.admin dialog { scroll-padding-bottom: 74px; }
+.directory > select { font-size: 14px; background: var(--surface); margin-top: 10px; }

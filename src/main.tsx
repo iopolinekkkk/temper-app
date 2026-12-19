@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type Dispatch, type TouchEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { LayoutDashboard, Bean, ChevronDown, Coffee, Droplet, GlassWater, Layers, Lightbulb, Milk, Snowflake, Users, UserRound } from 'lucide-react'
+import { Store, LayoutDashboard, Bean, ChevronDown, Coffee, Droplet, GlassWater, Layers, Lightbulb, Milk, Snowflake, Users, UserRound } from 'lucide-react'
 import { Bar, Glass } from './Glass'
 import { categories, ingredients, milkOptions, recipes, recipeLayers, vessels, type Recipe } from './recipes'
 import { initialTrainer, shuffleOrders, trainerReducer } from './trainer'
@@ -28,6 +28,7 @@ function notifyTelegram() {
 const allTabs = [
   { id: 'overview', name: 'Обзор', Icon: LayoutDashboard },
   { id: 'people', name: 'Пользователи', Icon: Users },
+  { id: 'cafes', name: 'Кофейни', Icon: Store },
   { id: 'courses', name: 'Курсы', Icon: Layers },
   { id: 'trainer', name: 'Тренажёр', Icon: Coffee },
   { id: 'students', name: 'Ученики', Icon: Users },
@@ -240,7 +241,7 @@ function App() {
 function Workspace({user,update,logout}:{user:User;update:(user:User)=>void;logout:()=>void}) {
   const admin = user.role==='admin'
   const tabs = allTabs.filter(t=> {
-    if (t.id==='overview'||t.id==='people') return admin
+    if (t.id==='overview'||t.id==='people'||t.id==='cafes') return admin
     return !admin && (user.role==='mentor'||t.id!=='students')
   })
   const [editing,setEditing] = useState(false)
@@ -287,10 +288,10 @@ function Workspace({user,update,logout}:{user:User;update:(user:User)=>void;logo
       onTouchCancel={() => { swipe.current = null }}>
       <header className="screen-header">
         <div className="brand"><Coffee size={17} aria-hidden="true" />ТЕМПЕР</div>
-        {tab!=='people' && <h1>{tabs.find(item => item.id === tab)?.name}</h1>}
+        {(!admin||tab==='overview') && <h1>{tabs.find(item => item.id === tab)?.name}</h1>}
       </header>
       <main>
-        {admin ? <Admin user={user} logout={logout} overview={tab==='overview'}/> : <>
+        {admin ? <Admin user={user} logout={logout} tab={tab} cafes={()=>changeTab('cafes')}/> : <>
         <Courses active={tab === 'courses'} />
         <Trainer saved={()=>setRevision(v=>v+1)} state={trainer} dispatch={dispatch} active={tab === 'trainer'} />
         {tab === 'students' && <Students/>}

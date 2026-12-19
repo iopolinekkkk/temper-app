@@ -62,9 +62,11 @@ export function Statistics({
   group = false,
   detail = false,
   overview = false,
+  staff,
 }: {
   data: Stats
   overview?: boolean
+  staff?: React.ReactNode
   group?: boolean
   detail?: boolean
 }) {
@@ -90,6 +92,7 @@ export function Statistics({
           <p>{group && !data.members ? 'Пока нет учеников' : 'Пока нет попыток'}</p>
         )}
       </div>
+      {staff}
       <div className="stats breakdown">
         <h3>
           {overview ? 'Распространённые ошибки' : 'Частые ошибки'}
@@ -146,8 +149,13 @@ export function Profile({
       <button className="clear-button" onClick={edit} disabled={busy}>
         Изменить имя
       </button>
-      <Remote<Stats> key={revision} path="stats">
-        {(data) => <Statistics data={data} group={mentor} />}
+      <Remote<Stats & { cafe?: string }> key={revision} path="stats">
+        {(data) => (
+          <>
+            {data.cafe && <p>{data.cafe}</p>}
+            <Statistics data={data} group={mentor} />
+          </>
+        )}
       </Remote>
       <p role="alert">{error}</p>
       <button

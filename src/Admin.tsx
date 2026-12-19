@@ -1,12 +1,26 @@
 import { Sheet } from './Sheet'
-import { useState, useLayoutEffect, type ReactNode, type FormEvent } from 'react'
+import {
+  Assignments,
+  CafeSelect,
+  DirectoryContext,
+  cafeName,
+  fullName,
+  type Cafe,
+  type Employee,
+  CafeList,
+  CafeCard,
+  Filters,
+  SearchBox,
+  byRole,
+  matches,
+} from './Cafes'
+import { useContext, useState, useLayoutEffect, type ReactNode, type FormEvent } from 'react'
 import {
   ChevronRight,
   Plus,
   Ellipsis,
   Eye,
   EyeOff,
-  Search,
   ChevronLeft,
   Users,
   KeyRound,
@@ -17,11 +31,9 @@ import { api, type User } from './api'
 import { Remote, Statistics, percent, type Stats } from './Profiles'
 
 type Role = 'student' | 'mentor'
-type Employee = Omit<User, 'role'> & { role: Role; correct: number; total: number }
 type Detail = Employee & Stats & { mentor_id: string | null; students: Employee[] }
-type Overview = Stats & { students: number; mentors: number; active: number }
+type Overview = Stats & { students: number; mentors: number; active: number; cafes: number }
 const label = { student: 'Стажёр', mentor: 'Наставник' }
-const fullName = (u: User) => [u.name, u.surname].filter(Boolean).join(' ') || u.login
 const base = 'admin/users'
 const titles = {
   create: 'Новый сотрудник',
@@ -32,6 +44,8 @@ const titles = {
   delete: 'Удалить аккаунт',
   own: 'Сменить пароль',
   menu: 'Управление',
+  move: 'Назначить кофейню',
+  trainees: 'Назначить стажёров',
 }
 type Action = keyof typeof titles
 function Secret({ name, text }: { name: string; text: string }) {
@@ -72,19 +86,27 @@ function Controls({
   rows: Employee[]
   initial: Action
   close: () => void
-  done: () => void
+  done: (deleted?: boolean) => void
 }) {
   const [action, setAction] = useState(initial)
   const [role, setRole] = useState<Role>('student')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const { cafes, conflict } = useContext(DirectoryContext)
+  const [cafeId, setCafeId] = useState(target?.cafe_id ?? '')
+  if (action === 'move' && target) return <Assignments rows={rows} person={target} close={close} done={done} />
+  if (action === 'trainees' && target) return <Assignments rows={rows} mentor={target} close={close} done={done} />
   const student = target?.role === 'student'
   const next = student ? 'mentor' : 'student'
   const personal = action === 'edit' || action === 'create'
   const resetting = action === 'own' || action === 'password'
-  const menu: Action[] = ['edit', ...(student ? ['assign' as const] : []), 'role', 'password', 'delete']
+  const menu: Action[] = ['edit', 'move', student ? 'assign' : 'trainees', 'role', 'password', 'delete']
   const title = (key: Action) =>
-    key === 'assign' && target?.mentor_id ? 'Сменить или открепить наставника' : titles[key]
+    key === 'move' && target?.cafe_id
+      ? 'Сменить или убрать кофейню'
+      : key === 'assign' && target?.mentor_id
+        ? 'Сменить или открепить наставника'
+        : titles[key]
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy) return
@@ -99,14 +121,22 @@ function Controls({
     try {
       const path = target ? base + '/' + target.id : action === 'own' ? 'admin/password' : base
       const body: Record<string, unknown> = { ...values }
-      if (target) body.action = action
+      if (target) {
+        body.action = action
+        body.version = target.version
+      }
+      if (action === 'create') body.cafeId = cafeId || null
       if (action === 'create') body.role = role
       if (action === 'role') body.role = next
       if (action === 'delete') body.role = target?.role
       if (body.mentorId === '') body.mentorId = null
       await api(path, body)
-      done()
+      done(action === 'delete')
     } catch (e) {
+      if ((e as { status?: number }).status === 409 && (e as Error).message !== 'Логин уже занят') {
+        conflict((e as Error).message)
+        return
+      }
       setError((e as Error).message)
       setBusy(false)
     }
@@ -168,15 +198,19 @@ function Controls({
                   ))}
                 </div>
               </fieldset>
+              <label>
+                Кофейня
+                <CafeSelect value={cafeId} set={setCafeId} />
+              </label>
             </>
           )}
           {(action === 'assign' || (action === 'create' && role === 'student')) && (
             <label>
               Наставник
-              <select name="mentorId" defaultValue={target?.mentor_id ?? ''}>
+              <select key={cafeId} name="mentorId" defaultValue={target?.mentor_id ?? ''}>
                 <option value="">{target?.mentor_id ? 'Открепить от наставника' : 'Не назначен'}</option>
                 {rows
-                  .filter((r) => r.role === 'mentor')
+                  .filter((r) => r.role === 'mentor' && (r.cafe_id ?? '') === cafeId)
                   .map((m) => (
                     <option key={m.id} value={m.id}>
                       {fullName(m)} · {m.login}
@@ -227,7 +261,7 @@ function Controls({
   )
 }
 
-function Dashboard({ user, logout }: { user: User; logout: () => void }) {
+function Dashboard({ user, logout, cafes }: { cafes: () => void; user: User; logout: () => void }) {
   const [modal, open] = useState<'roles' | 'own' | null>(null)
   const [error, setError] = useState('')
   return (
@@ -268,7 +302,14 @@ function Dashboard({ user, logout }: { user: User; logout: () => void }) {
                   По ролям <ChevronRight size={14} />
                 </span>
               </button>
-              <div className="stats">
+              <button className="stats" onClick={cafes}>
+                <span>Кофейни</span>
+                <strong>{data.cafes}</strong>
+                <span>
+                  К списку <ChevronRight size={14} />
+                </span>
+              </button>
+              <div className="stats activity">
                 <h3>Активные стажёры</h3>
                 <strong>
                   {data.active}
@@ -298,6 +339,7 @@ function Dashboard({ user, logout }: { user: User; logout: () => void }) {
 }
 
 function People({ rows, open }: { rows: Employee[]; open: (id: string) => void }) {
+  const { cafes } = useContext(DirectoryContext)
   return (
     <div className="recipe-list">
       {!rows.length && <p className="empty">Сотрудники не найдены</p>}
@@ -308,6 +350,7 @@ function People({ rows, open }: { rows: Employee[]; open: (id: string) => void }
             <small>
               {label[u.role]} · {u.login}
             </small>
+            <small>{cafeName(cafes, u.cafe_id)}</small>
           </span>
           <b>{percent(u)}</b>
           <ChevronRight size={17} />
@@ -328,9 +371,10 @@ function Card({
   rows: Employee[]
   back: () => void
   open: (id: string) => void
-  refresh: () => void
+  refresh: (deleted?: boolean) => void
 }) {
   const [menu, show] = useState(false)
+  const { cafes } = useContext(DirectoryContext)
   const group = data.role === 'mentor'
   const mentor = rows.find((m) => m.id === data.mentor_id)
   return (
@@ -349,6 +393,7 @@ function Card({
         <p>
           {label[data.role]} · {data.login}
         </p>
+        <p>{cafeName(cafes, data.cafe_id)}</p>
         <p>
           {group
             ? 'Закреплено учеников — ' + data.members
@@ -377,85 +422,150 @@ function Restore({ y, children }: { y: number; children: ReactNode }) {
   }, [y])
   return children
 }
-function Directory() {
+function Directory({ points }: { points: boolean }) {
   const [query, search] = useState('')
   const [filter, choose] = useState('Все')
+  const [branch, selectBranch] = useState('all')
+  const [point, setPoint] = useState('')
+  const [section, setSection] = useState('Наставники')
+  const [position, setPosition] = useState(0)
+  const [notice, setNotice] = useState('')
   const [creating, create] = useState(false)
   const [version, reload] = useState(0)
   const [stack, setStack] = useState<{ id: string; y: number }[]>([])
   const [scroll, restore] = useState(0)
   function open(id: string) {
+    setNotice('')
     setStack([...stack, { id, y: window.scrollY }])
     restore(0)
     window.scrollTo(0, 0)
   }
   function back() {
+    setNotice('')
     restore(stack.at(-1)?.y ?? 0)
     setStack(stack.slice(0, -1))
   }
-  function refresh() {
+  function refresh(deleted = false) {
     create(false)
+    setNotice('')
     reload((v) => v + 1)
-    setStack([])
+    if (deleted) back()
+    else restore(window.scrollY)
+  }
+  function conflict(message: string) {
+    refresh()
+    setNotice(message + ' Список обновлён.')
     restore(0)
+  }
+  function visit(next: string) {
+    setNotice('')
+    if (next) {
+      setPosition(window.scrollY)
+      setSection('Наставники')
+    }
+    setPoint(next)
+    restore(next ? 0 : position)
   }
   const id = stack.at(-1)?.id
   return (
     <section className="students directory">
-      <Remote<Employee[]> key={version} path={base}>
-        {(rows) => {
-          if (id)
-            return (
-              <Remote<Detail> back={back} key={id} path={base + '/' + id}>
-                {(data) => (
-                  <Restore y={scroll}>
-                    <Card data={data} rows={rows} back={back} open={open} refresh={refresh} />
-                  </Restore>
-                )}
-              </Remote>
-            )
-          const tokens = query.toLocaleLowerCase('ru').trim().split(/\s+/)
-          const result = rows.filter((u) => {
-            const text = [u.name, u.surname, u.login].join(' ').toLocaleLowerCase('ru')
-            return (
-              (filter === 'Все' || u.role === (filter === 'Стажёры' ? 'student' : 'mentor')) &&
-              tokens.every((t) => text.includes(t))
-            )
-          })
-          return (
-            <Restore y={scroll}>
-              <div className="row">
-                <h1>Пользователи</h1>
-                <button className="square" aria-label="Создать аккаунт" onClick={() => create(true)}>
-                  <Plus size={22} />
-                </button>
-              </div>
-              <label className="search">
-                <Search size={18} />
-                <input
-                  aria-label="Поиск"
-                  placeholder="Имя, фамилия или логин"
-                  type="search"
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
+      {notice && <p role="alert">{notice}</p>}
+      <Remote<Cafe[]> key={version} path="admin/cafes">
+        {(cafes) => (
+          <DirectoryContext.Provider value={{ cafes, conflict }}>
+            {points && !point ? (
+              <Restore y={scroll}>
+                <CafeList
+                  query={query}
+                  search={search}
+                  open={visit}
+                  created={(newId) => {
+                    refresh()
+                    visit(newId)
+                  }}
                 />
-              </label>
-              <div className="segmented">
-                {['Все', 'Стажёры', 'Наставники'].map((k) => (
-                  <button key={k} aria-pressed={filter === k} onClick={() => choose(k)}>
-                    {k}
-                  </button>
-                ))}
-              </div>
-              <People rows={result} open={open} />
-              {creating && <Controls rows={rows} initial="create" close={() => create(false)} done={refresh} />}
-            </Restore>
-          )
-        }}
+              </Restore>
+            ) : (
+              <Remote<Employee[]> path={base}>
+                {(rows) => {
+                  if (id)
+                    return (
+                      <Remote<Detail> back={back} key={id} path={base + '/' + id}>
+                        {(data) => (
+                          <Restore y={scroll}>
+                            <Card data={data} rows={rows} back={back} open={open} refresh={refresh} />
+                          </Restore>
+                        )}
+                      </Remote>
+                    )
+                  const cafe = cafes.find((c) => c.id === point)
+                  if (cafe)
+                    return (
+                      <Remote<Stats> key={point} path={'admin/cafes/' + point} back={() => visit('')}>
+                        {(stats) => (
+                          <Restore y={scroll}>
+                            <CafeCard
+                              cafe={cafe}
+                              rows={rows}
+                              stats={stats}
+                              filter={section}
+                              choose={setSection}
+                              open={open}
+                              back={() => visit('')}
+                              refresh={refresh}
+                            />
+                          </Restore>
+                        )}
+                      </Remote>
+                    )
+                  const result = rows.filter(
+                    (u) =>
+                      byRole(u, filter) &&
+                      (branch === 'all' || (u.cafe_id ?? '') === branch) &&
+                      matches(query, u.name, u.surname, u.login),
+                  )
+                  return (
+                    <Restore y={scroll}>
+                      <div className="row">
+                        <h1>Пользователи</h1>
+                        <button className="square" aria-label="Создать аккаунт" onClick={() => create(true)}>
+                          <Plus size={22} />
+                        </button>
+                      </div>
+                      <SearchBox query={query} set={search} placeholder="Имя, фамилия или логин" />
+                      <Filters filter={filter} choose={choose} />
+                      <CafeSelect filter value={branch} set={selectBranch} />
+                      <People rows={result} open={open} />
+                      {creating && <Controls rows={rows} initial="create" close={() => create(false)} done={refresh} />}
+                    </Restore>
+                  )
+                }}
+              </Remote>
+            )}
+          </DirectoryContext.Provider>
+        )}
       </Remote>
     </section>
   )
 }
-export function Admin({ user, logout, overview }: { user: User; logout: () => void; overview: boolean }) {
-  return <div className="admin">{overview ? <Dashboard user={user} logout={logout} /> : <Directory />}</div>
+export function Admin({
+  user,
+  logout,
+  tab,
+  cafes,
+}: {
+  user: User
+  logout: () => void
+  tab: string
+  cafes: () => void
+}) {
+  return (
+    <div className="admin">
+      {tab === 'overview' ? (
+        <Dashboard user={user} logout={logout} cafes={cafes} />
+      ) : (
+        <Directory key={tab} points={tab === 'cafes'} />
+      )}
+    </div>
+  )
 }
