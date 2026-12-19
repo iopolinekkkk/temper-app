@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type Dispatch, type TouchEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Bean, ChevronDown, Coffee, Droplet, GlassWater, Layers, Lightbulb, Milk, Snowflake, Users, UserRound } from 'lucide-react'
+import { LayoutDashboard, Bean, ChevronDown, Coffee, Droplet, GlassWater, Layers, Lightbulb, Milk, Snowflake, Users, UserRound } from 'lucide-react'
 import { Bar, Glass } from './Glass'
 import { categories, ingredients, milkOptions, recipes, recipeLayers, vessels, type Recipe } from './recipes'
 import { initialTrainer, shuffleOrders, trainerReducer } from './trainer'
@@ -8,7 +8,9 @@ import { Account } from './Account'
 import { Profile, Students } from './Profiles'
 import { api, setSession, type User } from './api'
 import { mismatch, type Mistake } from './check'
+import { Admin } from './Admin'
 import './styles.css'
+import './admin.css'
 
 declare global {
   interface Window {
@@ -24,6 +26,8 @@ function notifyTelegram() {
 }
 
 const allTabs = [
+  { id: 'overview', name: 'Обзор', Icon: LayoutDashboard },
+  { id: 'people', name: 'Пользователи', Icon: Users },
   { id: 'courses', name: 'Курсы', Icon: Layers },
   { id: 'trainer', name: 'Тренажёр', Icon: Coffee },
   { id: 'students', name: 'Ученики', Icon: Users },
@@ -229,15 +233,19 @@ function App() {
     return () => sdk?.removeEventListener('load', notifyTelegram)
   }, [])
 
-  return user?.name ? <Workspace user={user} update={setUser} logout={()=>logout()}/>
+  return user?.name && (user.role!=='admin'||user.surname) ? <Workspace user={user} update={setUser} logout={()=>logout()}/>
     : <Account key={user?.id} notice={notice} user={user} update={setUser}/>
 }
 
 function Workspace({user,update,logout}:{user:User;update:(user:User)=>void;logout:()=>void}) {
-  const tabs = allTabs.filter(t=>user.role==='mentor'||t.id!=='students')
+  const admin = user.role==='admin'
+  const tabs = allTabs.filter(t=> {
+    if (t.id==='overview'||t.id==='people') return admin
+    return !admin && (user.role==='mentor'||t.id!=='students')
+  })
   const [editing,setEditing] = useState(false)
   const [revision,setRevision] = useState(0)
-  const [tab, setTab] = useState<(typeof tabs)[number]['id']>('courses')
+  const [tab, setTab] = useState<(typeof tabs)[number]['id']>(tabs[0].id)
   const [trainer, dispatch] = useReducer(trainerReducer, undefined, initialTrainer)
   const swipe = useRef<{ id: number; x: number; y: number } | null>(null)
 
@@ -247,6 +255,7 @@ function Workspace({user,update,logout}:{user:User;update:(user:User)=>void;logo
   }
 
   function startSwipe(event: TouchEvent) {
+    if ((event.target as Element).closest('dialog,input,select')) {swipe.current=null;return}
     const touch = event.touches[0]
     swipe.current = event.touches.length === 1
       ? { id: touch.identifier, x: touch.clientX, y: touch.clientY }
@@ -278,13 +287,15 @@ function Workspace({user,update,logout}:{user:User;update:(user:User)=>void;logo
       onTouchCancel={() => { swipe.current = null }}>
       <header className="screen-header">
         <div className="brand"><Coffee size={17} aria-hidden="true" />ТЕМПЕР</div>
-        <h1>{tabs.find(item => item.id === tab)?.name}</h1>
+        {tab!=='people' && <h1>{tabs.find(item => item.id === tab)?.name}</h1>}
       </header>
       <main>
+        {admin ? <Admin user={user} logout={logout} overview={tab==='overview'}/> : <>
         <Courses active={tab === 'courses'} />
         <Trainer saved={()=>setRevision(v=>v+1)} state={trainer} dispatch={dispatch} active={tab === 'trainer'} />
         {tab === 'students' && <Students/>}
         {tab === 'profile' && <Profile revision={revision} user={user} edit={()=>setEditing(true)} logout={logout}/>}
+        </>}
       </main>
       <nav style={{gridTemplateColumns:`repeat(${tabs.length}, minmax(0,1fr))`}} className="bottom-nav" aria-label="Разделы приложения">
         {tabs.map(({ id, name, Icon }) => (

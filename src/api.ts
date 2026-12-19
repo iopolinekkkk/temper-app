@@ -3,7 +3,7 @@ export type User = {
   name: string | null
   surname: string | null
   login: string
-  role: 'student' | 'mentor'
+  role: 'student' | 'mentor' | 'admin'
 }
 let csrf = ''
 export function setSession(value: string) {

@@ -1,3 +1,4 @@
+import { Sheet } from './Sheet'
 import { useState, useEffect } from 'react'
 import { ChevronRight, Plus, UserRound } from 'lucide-react'
 import { categories } from './recipes'
@@ -5,14 +6,22 @@ import { api, type User } from './api'
 
 type Count = { correct: number; total: number }
 type Student = Pick<User, 'id' | 'name' | 'login'> & Count
-type Stats = Count & {
+export type Stats = Count & {
   members: number
   categories: (Count & { category: string })[]
   errors: { code: string; label: string; occurrences: number }[]
 }
-const percent = (count?: Count) => (count?.total ? Math.round((100 * count.correct) / count.total) + '%' : '—')
+export const percent = (count?: Count) => (count?.total ? Math.round((100 * count.correct) / count.total) + '%' : '—')
 
-function Remote<T>({ path, children }: { path: string; children: (data: T) => React.ReactNode }) {
+export function Remote<T>({
+  path,
+  children,
+  back,
+}: {
+  back?: () => void
+  path: string
+  children: (data: T) => React.ReactNode
+}) {
   const [data, setData] = useState<T>()
   const [error, setError] = useState('')
   const [version, retry] = useState(0)
@@ -34,6 +43,11 @@ function Remote<T>({ path, children }: { path: string; children: (data: T) => Re
   if (error)
     return (
       <>
+        {back && (
+          <button className="clear-button" onClick={back}>
+            Назад
+          </button>
+        )}
         <p role="alert">{error}</p>
         <button className="clear-button" onClick={() => retry(version + 1)}>
           Повторить
@@ -43,11 +57,23 @@ function Remote<T>({ path, children }: { path: string; children: (data: T) => Re
   return data ? children(data) : <p role="status">Загрузка…</p>
 }
 
-function Statistics({ data, group = false, detail = false }: { data: Stats; group?: boolean; detail?: boolean }) {
+export function Statistics({
+  data,
+  group = false,
+  detail = false,
+  overview = false,
+}: {
+  data: Stats
+  overview?: boolean
+  group?: boolean
+  detail?: boolean
+}) {
   return (
     <>
       <div className="stats">
-        <h3>{group ? 'Общая точность учеников' : 'Общая точность сборки'}</h3>
+        <h3>
+          {overview ? 'Общая точность приготовления' : group ? 'Общая точность учеников' : 'Общая точность сборки'}
+        </h3>
         {data.total ? (
           <>
             <strong>
@@ -55,7 +81,9 @@ function Statistics({ data, group = false, detail = false }: { data: Stats; grou
               <small>%</small>
             </strong>
             <p>
-              {data.correct} из {data.total} верно
+              {data.correct}
+              {overview ? '/' : ' из '}
+              {data.total} верно
             </p>
           </>
         ) : (
@@ -63,7 +91,10 @@ function Statistics({ data, group = false, detail = false }: { data: Stats; grou
         )}
       </div>
       <div className="stats breakdown">
-        <h3>Частые ошибки{group ? ' учеников' : ''}</h3>
+        <h3>
+          {overview ? 'Распространённые ошибки' : 'Частые ошибки'}
+          {group ? ' учеников' : ''}
+        </h3>
         {data.errors.map((e) => (
           <p key={e.code}>
             {e.label}
@@ -144,16 +175,17 @@ export function Students() {
   const [version, refresh] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [confirming, confirm] = useState(false)
   const free = path === 'free'
   function open(next: string) {
     setError('')
     setPath(next)
     window.scrollTo(0, 0)
   }
-  async function add(id: string) {
+  async function changeLink(endpoint: string) {
     setBusy(true)
     try {
-      await api('students/' + id, {})
+      await api(endpoint, {})
       open('students')
     } catch (e) {
       setError((e as Error).message)
@@ -183,6 +215,28 @@ export function Students() {
               <h2>{s.name || 'Без имени'}</h2>
               <p>{s.login}</p>
               <Statistics data={s} detail />
+              <button className="clear-button" disabled={busy} onClick={() => confirm(true)}>
+                Открепить ученика
+              </button>
+              {confirming && (
+                <div className="admin">
+                  <Sheet title="Открепить ученика" close={() => confirm(false)}>
+                    <p>Ученик будет откреплён от вас. Его аккаунт и результаты тренировок сохранятся</p>
+                    <button
+                      className="primary"
+                      onClick={() => {
+                        confirm(false)
+                        void changeLink(path + '/detach')
+                      }}
+                    >
+                      Открепить
+                    </button>
+                    <button className="clear-button" onClick={() => confirm(false)}>
+                      Отмена
+                    </button>
+                  </Sheet>
+                </div>
+              )}
             </div>
           )}
         </Remote>
@@ -201,7 +255,7 @@ export function Students() {
                 return free ? (
                   <div className="person" key={s.id}>
                     {identity}
-                    <button disabled={busy} onClick={() => add(s.id)}>
+                    <button disabled={busy} onClick={() => changeLink('students/' + s.id)}>
                       Добавить
                     </button>
                   </div>

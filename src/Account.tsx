@@ -92,7 +92,7 @@ export function Account({
                   Имя
                   <input name="name" required maxLength={64} defaultValue={user.name ?? ''} />
                 </label>
-                {user.role === 'mentor' && (
+                {user.role !== 'student' && (
                   <label>
                     Фамилия
                     <input name="surname" required maxLength={64} defaultValue={user.surname ?? ''} />
