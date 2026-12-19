@@ -46,18 +46,20 @@ CREATE ROLE temper_runtime LOGIN;
 GRANT CONNECT ON DATABASE postgres TO temper_runtime;
 GRANT USAGE ON SCHEMA temper TO temper_runtime;
 GRANT SELECT ON ALL TABLES IN SCHEMA temper TO temper_runtime;
-GRANT INSERT (login, password_hash, role), UPDATE (name, surname, mentor_id)
+GRANT INSERT (login, password_hash, role, name, surname, mentor_id), UPDATE (name, surname, mentor_id, login, password_hash, role), DELETE
   ON temper.users TO temper_runtime;
 GRANT INSERT, DELETE ON temper.sessions TO temper_runtime;
-GRANT INSERT ON temper.attempts, temper.attempt_errors TO temper_runtime;
+GRANT INSERT, DELETE ON temper.attempts, temper.attempt_errors TO temper_runtime;
 GRANT UPDATE (redeemed_at) ON temper.invites TO temper_runtime;
 ```
 
 В DATABASE_URL укажите URI Session pooler для этой роли с суффиксом проекта в имени пользователя и её паролем. В MIGRATION_DATABASE_URL оставьте URI владельца. Проверяйте права при добавлении таблиц. Для выпуска приглашений используйте отдельное защищённое окружение с DATABASE_URL владельца или оператора с INSERT на temper.invites.
 
+При обновлении с версии 2 повторите GRANT для users, attempts и attempt_errors, если используете отдельную роль. После миграции 002 владелец назначает администратора в SQL Editor через [server/promote-admin.sql](server/promote-admin.sql). Замените ВАШ_ЛОГИН на логин проверенного аккаунта под вашим контролем. Его связи с наставником и учениками снимаются, история сохраняется, все его сессии завершаются. Для проверки v3 отдельно от действующего сервиса используйте отдельную базу.
+
 ## Render Free
 
-Создайте **New → Web Service** из iopolinekkkk/temper-app, ветка **development-v2**, корень репозитория, Runtime **Node**, тариф **Free**. Выберите имя и скопируйте фактический адрес сервиса. Если URL стал известен только после создания, сохраните его в APP_ORIGIN и перезапустите сервис.
+Создайте **New → Web Service** из iopolinekkkk/temper-app, ветка **development-v3**, корень репозитория, Runtime **Node**, тариф **Free**. Выберите имя и скопируйте фактический адрес сервиса. Если URL стал известен только после создания, сохраните его в APP_ORIGIN и перезапустите сервис.
 
 | Параметр | Значение |
 | --- | --- |
@@ -81,4 +83,4 @@ GRANT UPDATE (redeemed_at) ON temper.invites TO temper_runtime;
 - В обычном режиме запускайте в приватном терминале `npm run --silent invite -- student 24` или `npm run --silent invite -- mentor 48`. Последний параметр задаёт срок в часах. Команда однократно выводит код для передачи получателю. Не запускайте её в логах сборки. Введите приглашение в поле «Код». Оно погашается только после успешной регистрации.
 - Откройте новый HTTPS-адрес. Проверьте /api/health (ожидается `{"ok":true}`), пустую схему, регистрацию, заполнение имени, сдачу напитка, профиль и выход. Для входа используйте тот же домен, что указан в APP_ORIGIN. Сессия живёт до 8 часов. Каждый новый запуск показывает вход. Клиент хранит CSRF-токен только в памяти. Роль не зависит от Telegram ID.
 - Сначала проверьте URL через отдельного тестового бота в Telegram на телефоне. Проверьте cookie, свайпы, клавиатуру, нижние отступы, повторный вход под другим логином, видео и статистику после перезапуска. При необходимости используйте актуальную версию Telegram с поддержкой cookie в WebView.
-- Только после проверки вручную смените ссылку у рабочего бота через **@BotFather → /setmenubutton**. Если используется Main Mini App, обновите и его URL через /mybots. Сохраните прежний URL для отката. Pages остаётся на main, workflow автоматически запускается при push в main. Не запускайте его вручную для development-v2 и не публикуйте новый dist отдельно от API.
+- Только после проверки вручную смените ссылку у рабочего бота через **@BotFather → /setmenubutton**. Если используется Main Mini App, обновите и его URL через /mybots. Сохраните прежний URL для отката. Pages остаётся на main, workflow автоматически запускается при push в main. Не запускайте его вручную для development-v3 и не публикуйте новый dist отдельно от API.

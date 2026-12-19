@@ -143,4 +143,26 @@ test('upgrade v2 and manage employees through authenticated endpoints', async (t
   await call(users, root, undefined, 401)
   root = await login('chief', 'changed')
   assert.equal((await overview()).students, 2)
+  await change(mentor.id, { action: 'role', role: 'mentor' })
+  const concurrent = (id: string, payload: object) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/admin/users/' + id,
+      headers: { origin, 'x-temper': '1', 'x-csrf': root.csrf, cookie: root.cookie },
+      payload,
+    })
+  const [assigned, demoted] = await Promise.all([
+    concurrent(student.id, { action: 'assign', mentorId: mentor.id }),
+    concurrent(mentor.id, { action: 'role', role: 'student' }),
+  ])
+  assert.equal(demoted.statusCode, 200)
+  assert.ok([200, 409].includes(assigned.statusCode))
+  assert.equal((await profile(student.id)).mentor_id, null)
+  await change(mentor.id, { action: 'role', role: 'mentor' })
+  await change(student.id, { action: 'assign', mentorId: mentor.id })
+  await promote('newuser')
+  await change(student.id, { action: 'delete', role: 'student' }, 404)
+  await change(student.id, { action: 'password', password: 'no' }, 404)
+  await call(users + '/' + student.id, root, undefined, 404)
+  assert.equal((await profile(mentor.id)).members, 0)
 })

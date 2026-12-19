@@ -163,7 +163,8 @@ export function adminRoutes(
           break
         case 'role':
         case 'delete':
-          if ((data.action === 'role') === (target.role === data.role)) throw stale()
+          if (data.action === 'role' && target.role === data.role) throw stale()
+          if (data.action === 'delete' && target.role !== data.role) throw stale()
           if (target.role === 'mentor')
             await db.query('UPDATE temper.users SET mentor_id=NULL WHERE mentor_id=$1', [id])
           if (data.action === 'role')
