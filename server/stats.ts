@@ -4,10 +4,10 @@ export async function statistics(pool: Pool, id: string | null, group: boolean, 
   const result = await pool.query(
     `
     WITH members AS (
-      SELECT id FROM temper.users WHERE role='student' AND ($1::uuid IS NULL OR ${group ? 'mentor_id' : 'id'}=$1) AND ($2::uuid IS NULL OR mentor_id=$2)
+      SELECT id FROM temper.users WHERE role='student' AND ($1::uuid IS NULL OR ${group ? 'mentor_id' : 'id'}=$1) AND ($2::uuid IS NULL OR mentor_id=$2) AND ($3::uuid IS NULL OR cafe_id=$3)
     ), scored AS (
       SELECT a.* FROM temper.attempts a WHERE NOT a.used_hint AND
-      CASE WHEN $3::uuid IS NULL THEN a.user_id IN (SELECT id FROM members) ELSE a.cafe_id=$3 END
+      ${cafe ? 'a.cafe_id=$3' : 'a.user_id IN (SELECT id FROM members)'}
     ), counts AS (
       SELECT category, count(*) total, count(*) FILTER (WHERE correct) correct FROM scored GROUP BY category
     ), mistakes AS (

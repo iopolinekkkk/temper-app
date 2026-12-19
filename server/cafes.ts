@@ -27,7 +27,7 @@ const batch = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('assign'), target: ref, selected: z.array(ref).min(1) }),
 ])
-export const changed = () => new Failure(409, 'Данные изменились. Обновите список и повторите выбор.')
+export const changed = () => new Failure(409, 'Данные изменились. Повторите выбор.')
 export async function lockAssignments(db: PoolClient) {
   // Serialize changes to the mentor graph, including employees not in the original selection.
   await db.query('SELECT pg_advisory_xact_lock(72431059)')
@@ -103,6 +103,8 @@ export function cafeRoutes(
   app.get('/api/admin/cafes/:id', async (req) => {
     await access(req, 'analytics')
     const { id } = z.object({ id: z.uuid() }).parse(req.params)
+    if (!(await pool.query('SELECT 1 FROM temper.cafes WHERE id=$1', [id])).rowCount)
+      throw new Failure(404, 'Кофейня не найдена')
     return statistics(pool, null, false, undefined, id)
   })
   for (const edit of [false, true])
